@@ -1,0 +1,35 @@
+{
+  "name": "Lena Park",
+  "email": "lena.park@example.com",
+  "phone": "+1-555-0103",
+  "location": "Columbus, OH",
+  "summary": "Junior web developer with about 1.5 years of experience building and maintaining WordPress sites and small PHP plugins for local businesses. Learning JavaScript and looking to grow into application development.",
+  "skills": ["PHP", "WordPress", "MySQL", "HTML", "CSS", "jQuery", "Git"],
+  "yearsExperience": 1.5,
+  "education": [
+    { "institution": "Columbus State Community College", "degree": "Associate Degree", "field": "Web Development", "startYear": 2020, "endYear": 2022 }
+  ],
+  "experience": [
+    {
+      "company": "Brightside Web Studio",
+      "title": "Junior Web Developer",
+      "startDate": "2023-02",
+      "endDate": null,
+      "highlights": [
+        "Built and maintained 12 WordPress sites for small local businesses",
+        "Wrote custom PHP plugins for booking forms and contact workflows",
+        "Customised themes using HTML, CSS and jQuery"
+      ]
+    },
+    {
+      "company": "Freelance",
+      "title": "Web Designer",
+      "startDate": "2022-01",
+      "endDate": "2023-01",
+      "highlights": [
+        "Delivered five brochure websites for family-owned shops",
+        "Managed hosting setup and basic MySQL backups"
+      ]
+    }
+  ]
+}

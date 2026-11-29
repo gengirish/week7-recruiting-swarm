@@ -1,0 +1,35 @@
+{
+  "name": "Tom Weller",
+  "email": "tom.weller@example.com",
+  "phone": "+1-555-0106",
+  "location": "Boston, MA",
+  "summary": "Machine learning researcher with 5 years of experience in applied NLP and model evaluation. Strong Python and working SQL; limited production data pipeline experience.",
+  "skills": ["Python", "SQL", "PyTorch", "scikit-learn", "NumPy", "Pandas", "Machine Learning", "Jupyter", "Git"],
+  "yearsExperience": 5,
+  "education": [
+    { "institution": "Northeastern University", "degree": "PhD", "field": "Computer Science", "startYear": 2016, "endYear": 2021 }
+  ],
+  "experience": [
+    {
+      "company": "Aldrin Research Lab",
+      "title": "Research Scientist",
+      "startDate": "2021-09",
+      "endDate": null,
+      "highlights": [
+        "Trained transformer-based text classifiers in PyTorch, improving F1 by 7 points over baseline",
+        "Wrote Python and SQL workflows to assemble and clean training datasets from a Postgres warehouse",
+        "Published three peer-reviewed papers on low-resource language models"
+      ]
+    },
+    {
+      "company": "Northeastern University",
+      "title": "Graduate Research Assistant",
+      "startDate": "2016-09",
+      "endDate": "2021-06",
+      "highlights": [
+        "Built evaluation tooling in Python and Pandas for NLP benchmarks",
+        "Taught a graduate course on statistical machine learning as a teaching assistant"
+      ]
+    }
+  ]
+}

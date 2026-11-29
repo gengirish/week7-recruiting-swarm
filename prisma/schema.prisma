@@ -1,0 +1,160 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum JobStatus {
+  OPEN
+  CLOSED
+}
+
+enum Stage {
+  UPLOADED
+  PARSED
+  SCORED
+  DRAFTED
+  APPROVED
+  INVITED
+  SCHEDULED
+  ATTENDED
+  NO_SHOW
+  REJECTED
+  EXPIRED
+  FAILED
+}
+
+enum EmailKind {
+  INVITE
+  FOLLOWUP
+  REMINDER_24H
+  REMINDER_1H
+}
+
+enum EmailStatus {
+  DRAFT
+  QUEUED
+  SENT
+  LOGGED // SendGrid not configured: stored + logged only
+  DELIVERED
+  OPENED
+  FAILED
+}
+
+enum InterviewStatus {
+  OFFERED // slots emailed, waiting for candidate
+  BOOKED
+  CANCELLED
+  EXPIRED
+}
+
+model Job {
+  id             String                       @id @default(cuid())
+  recruiterId    String // Clerk user id
+  title          String
+  description    String
+  requiredSkills String[]
+  minYears       Int                          @default(0)
+  embedding      Unsupported("vector(1024)")?
+  status         JobStatus                    @default(OPEN)
+  createdAt      DateTime                     @default(now())
+  updatedAt      DateTime                     @updatedAt
+  applications   Application[]
+
+  @@index([recruiterId])
+}
+
+model Candidate {
+  id              String                       @id @default(cuid())
+  name            String
+  email           String?
+  phone           String?
+  location        String?
+  skills          String[]
+  yearsExperience Float?
+  education       Json? // CandidateProfile["education"]
+  experience      Json? // CandidateProfile["experience"]
+  summary         String?
+  resumeBlobUrl   String
+  embedding       Unsupported("vector(1024)")?
+  parseSource     String                       @default("claude")
+  rawExtraction   Json?
+  createdAt       DateTime                     @default(now())
+  updatedAt       DateTime                     @updatedAt
+  applications    Application[]
+
+  @@index([email])
+}
+
+model Application {
+  id              String          @id @default(cuid())
+  jobId           String
+  candidateId     String
+  stage           Stage           @default(UPLOADED)
+  fitScore        Float?
+  skillMatch      Json? // ScoreBreakdown
+  workflowRunId   String?
+  rejectionReason String?
+  failureReason   String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  parsedAt        DateTime?
+  scoredAt        DateTime?
+  draftedAt       DateTime?
+  approvedAt      DateTime?
+  invitedAt       DateTime?
+  scheduledAt     DateTime?
+  job             Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  candidate       Candidate       @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  emails          OutreachEmail[]
+  interview       Interview?
+
+  @@unique([jobId, candidateId])
+  @@index([jobId, stage])
+}
+
+model OutreachEmail {
+  id                String      @id @default(cuid())
+  applicationId     String
+  kind              EmailKind
+  subject           String
+  bodyHtml          String
+  draftedBy         String      @default("claude") // "claude" | "recruiter-edited" | "system"
+  status            EmailStatus @default(DRAFT)
+  sendgridMessageId String?
+  sentAt            DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  application       Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([applicationId, kind])
+  @@index([sendgridMessageId])
+}
+
+model Interview {
+  id            String          @id @default(cuid())
+  applicationId String          @unique
+  offeredSlots  Json // Slot[] (ISO start/end) emailed to the candidate
+  startsAt      DateTime?
+  endsAt        DateTime?
+  googleEventId String?
+  meetUrl       String?
+  bookingToken  String          @unique
+  status        InterviewStatus @default(OFFERED)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  application   Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+}
+
+model RecruiterSettings {
+  recruiterId          String   @id // Clerk user id
+  timezone             String   @default("Asia/Kolkata")
+  workdayStartHour     Int      @default(10)
+  workdayEndHour       Int      @default(18)
+  interviewMinutes     Int      @default(30)
+  updatedAt            DateTime @updatedAt
+}

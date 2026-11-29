@@ -1,0 +1,8 @@
+{
+  "kind": "calendar#event",
+  "id": "evt_real_123",
+  "hangoutLink": "https://meet.google.com/abc-defg-hij",
+  "conferenceData": {
+    "entryPoints": [{ "entryPointType": "video", "uri": "https://meet.google.com/abc-defg-hij" }]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "name": "Diego Ramos",
+  "email": "diego.ramos@example.com",
+  "phone": "+1-555-0104",
+  "location": "Denver, CO",
+  "summary": "Data engineer with 6 years of experience building Spark and Airflow pipelines and dbt models on Snowflake. Focused on data quality, cost efficiency and reliable orchestration.",
+  "skills": ["Python", "SQL", "Apache Spark", "Airflow", "dbt", "Snowflake", "AWS", "Parquet", "Terraform", "Kafka"],
+  "yearsExperience": 6,
+  "education": [
+    { "institution": "Colorado State University", "degree": "BS", "field": "Statistics", "startYear": 2014, "endYear": 2018 }
+  ],
+  "experience": [
+    {
+      "company": "Summit Retail Group",
+      "title": "Senior Data Engineer",
+      "startDate": "2021-04",
+      "endDate": null,
+      "highlights": [
+        "Built Airflow-orchestrated Spark pipelines processing 3 TB of clickstream data daily",
+        "Migrated 140 legacy SQL transformations to dbt with automated tests on Snowflake",
+        "Reduced Snowflake compute spend by 30% through clustering and warehouse right-sizing"
+      ]
+    },
+    {
+      "company": "Peakline Insights",
+      "title": "Data Engineer",
+      "startDate": "2018-07",
+      "endDate": "2021-03",
+      "highlights": [
+        "Developed Python ingestion jobs from REST APIs and Postgres into an S3 data lake",
+        "Introduced data quality checks that caught schema drift before downstream reports broke"
+      ]
+    }
+  ]
+}
