@@ -1,0 +1,34 @@
+{
+  "name": "Sara Iqbal",
+  "email": "sara.iqbal@example.com",
+  "phone": "+1-555-0105",
+  "location": "Chicago, IL",
+  "summary": "Data engineer with 4 years of experience in Python, SQL and Spark, with hands-on Airflow, dbt and Snowflake delivery. Enjoys turning messy source data into trusted analytics-ready models.",
+  "skills": ["Python", "SQL", "Apache Spark", "Airflow", "dbt", "Snowflake", "Git", "Docker"],
+  "yearsExperience": 4,
+  "education": [
+    { "institution": "University of Illinois Chicago", "degree": "MS", "field": "Information Systems", "startYear": 2018, "endYear": 2020 }
+  ],
+  "experience": [
+    {
+      "company": "Harbor Logistics",
+      "title": "Data Engineer",
+      "startDate": "2021-01",
+      "endDate": null,
+      "highlights": [
+        "Owned 60 Airflow DAGs feeding a Snowflake warehouse used by finance and operations",
+        "Built dbt models and documentation covering shipment and invoicing data",
+        "Tuned PySpark jobs, cutting nightly batch runtime from 3 hours to 70 minutes"
+      ]
+    },
+    {
+      "company": "Lumen Health Analytics",
+      "title": "Data Analyst",
+      "startDate": "2020-06",
+      "endDate": "2020-12",
+      "highlights": [
+        "Wrote SQL reports and Python scripts to automate weekly KPI packs"
+      ]
+    }
+  ]
+}

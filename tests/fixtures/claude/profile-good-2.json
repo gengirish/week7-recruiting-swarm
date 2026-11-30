@@ -1,0 +1,29 @@
+{
+  "id": "msg_fixture_002",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": { "input_tokens": 1100, "output_tokens": 350 },
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "toolu_fixture_002",
+      "name": "record_profile",
+      "input": {
+        "name": "Marcus Lee",
+        "email": null,
+        "phone": "+1 555 0100",
+        "location": null,
+        "summary": "Data engineer focused on pipelines and cloud infrastructure.",
+        "skills": ["Python", "GCP", "Terraform", "python"],
+        "yearsExperience": null,
+        "education": [],
+        "experience": [
+          { "company": "DataWorks", "title": "Data Engineer", "startDate": "2019", "endDate": "2024", "highlights": [] }
+        ]
+      }
+    }
+  ]
+}

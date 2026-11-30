@@ -1,0 +1,16 @@
+[
+  {
+    "id": "seed_job_fullstack",
+    "title": "Senior Full-Stack Engineer",
+    "description": "We are looking for a Senior Full-Stack Engineer to help build and scale our customer-facing web platform. You will own features end to end, from database schema and API design to polished React interfaces. Our stack is TypeScript everywhere: Next.js on the front end, Node.js services behind it, PostgreSQL for storage, and AWS for infrastructure (ECS, RDS, S3, CloudFront). You will work in a small, senior team, review code, mentor mid-level engineers, and take part in architecture decisions. We value pragmatic engineering, strong testing habits, and clear written communication. Day to day you will design REST and GraphQL APIs, optimise slow SQL queries, build accessible UI components, improve CI/CD pipelines, and respond to production incidents as part of a lightweight on-call rotation. You should be comfortable moving between server and client code, reasoning about performance and security, and shipping iteratively behind feature flags. Experience with server-side rendering, caching strategies, and observability tooling is a plus. We are a remote-friendly company with core overlap hours, a generous learning budget, and a culture that prefers small pull requests and fast feedback. Requirements: at least 5 years of professional software engineering experience, deep TypeScript and React knowledge, production Node.js and PostgreSQL experience, and hands-on AWS exposure.",
+    "requiredSkills": ["TypeScript", "React", "Next.js", "Node.js", "PostgreSQL", "AWS"],
+    "minYears": 5
+  },
+  {
+    "id": "seed_job_data",
+    "title": "Data Engineer",
+    "description": "We are hiring a Data Engineer to build the pipelines and models that power analytics and machine learning across the company. You will design reliable batch and incremental data flows, own our warehouse in Snowflake, and transform raw event and transactional data into trusted, well-documented datasets using dbt. Pipelines are orchestrated with Apache Airflow and the heavy lifting runs on Apache Spark, mostly written in Python and SQL. You will partner with analysts, data scientists and product teams to understand what they need, define data contracts, and set up monitoring so data quality problems are caught before stakeholders notice. Responsibilities include building ingestion jobs from APIs and databases, tuning Spark jobs and warehouse queries for cost and speed, writing tests for models, managing schema changes, and documenting lineage. We care about correctness, idempotent pipelines, and clear ownership. Nice to have: experience with streaming systems, cloud storage formats such as Parquet, and infrastructure as code. Requirements: at least 3 years of experience in data engineering or a closely related role, strong Python and SQL, production experience with Spark and Airflow, and working knowledge of dbt and Snowflake. This role is remote-friendly with flexible hours.",
+    "requiredSkills": ["Python", "SQL", "Apache Spark", "Airflow", "dbt", "Snowflake"],
+    "minYears": 3
+  }
+]

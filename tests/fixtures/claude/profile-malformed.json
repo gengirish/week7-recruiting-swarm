@@ -1,0 +1,17 @@
+{
+  "id": "msg_fixture_003",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": { "input_tokens": 1000, "output_tokens": 50 },
+  "content": [
+    {
+      "type": "tool_use",
+      "id": "toolu_fixture_003",
+      "name": "record_profile",
+      "input": { "name": "", "skills": "not-an-array", "yearsExperience": "six" }
+    }
+  ]
+}

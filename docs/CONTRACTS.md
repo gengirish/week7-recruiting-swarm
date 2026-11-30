@@ -1,0 +1,151 @@
+# Module contracts
+
+Every module is built against these signatures. Code against them even when the other module is not written yet. If a contract has to change, note the change in your report. Do not edit another owner's file.
+
+Shared files are already written and read-only for builders: `src/lib/types.ts`, `src/lib/dto.ts`, `src/lib/stages.ts`, `src/lib/env.ts`, `src/lib/log.ts`, `src/lib/auth.ts`, `src/lib/api.ts`, `src/lib/prisma.ts`, `prisma/schema.prisma`.
+
+## Global rules
+- **Never throw at import time.** Every external client checks its `isXConfigured()` guard from `src/lib/env.ts`.
+- **Fixture mode.** When `FIXTURE_MODE=1`, or when the key is missing, each client returns deterministic canned data. Local runs, unit tests and Playwright then work with no secrets. The only exception is the DB: Prisma needs a real Postgres.
+- **Side effects** (email, calendar, blob) are best-effort and logged with `logEvent` / `logError`.
+- **Status changes are idempotent.** Re-read the row and short-circuit when it is already in the target state. Use `isAtOrPast()` from `stages.ts`.
+- **Dates crossing a workflow boundary are ISO strings.** Never pass `Date` objects through steps or hooks.
+- **API responses** use `ok()` / `fail()` from `src/lib/api.ts`, which give the `ApiResponse<T>` envelope: `{ success: true, data }` or `{ success: false, error, code, details? }`.
+  - `fail(code: ErrorCode, message: string, opts?: { status?, details? })`. The status comes from `ERROR_STATUS[code]` in `src/lib/api-response.ts` unless overridden. `message` is shown to users; `code` is what clients branch on.
+  - Every exported route handler is wrapped in `withErrors(...)`, which logs an unexpected throw and returns `500 INTERNAL` with a generic message.
+  - On the client, `fetcher` / `send` / `sendForm` throw `ApiError` (`message`, `code`, `status`, `details`).
+
+  | Code | Status | When |
+  |---|---|---|
+  | `UNAUTHORIZED` | 401 | No recruiter session |
+  | `NOT_FOUND` | 404 | Missing, or owned by another recruiter |
+  | `VALIDATION_FAILED` | 400 | Bad JSON / body / form. Zod failures put the issues in `details` |
+  | `INVALID_FILE` | 400 | No files, too many, not a PDF, empty |
+  | `FILE_TOO_LARGE` | 413 | Over 10 MB |
+  | `INVALID_STAGE` | 409 | Action not allowed from the application's current stage |
+  | `CONFLICT` | 409 | A concurrent request changed the row first |
+  | `WORKFLOW_NOT_WAITING` | 409 | The workflow hook is gone (already resumed, or the window closed) |
+  | `ALREADY_BOOKED` | 409 | Interview already booked. `details.booked` is the slot |
+  | `SLOT_TAKEN` | 409 | Calendar shows the slot is busy now |
+  | `SLOT_NOT_OFFERED` | 400 | Slot is not one of the offered slots |
+  | `LINK_EXPIRED` | 410 | Booking link expired or cancelled |
+  | `INVALID_SIGNATURE` | 401 | Webhook signature missing, stale or invalid |
+  | `NOT_CONFIGURED` | 503 | Webhook key not configured |
+  | `WORKFLOW_START_FAILED` | 500 | `start()` of the workflow run failed |
+  | `INTERNAL` | 500 | Unexpected error (from `withErrors`) |
+- **Imports** use the `@/` alias (maps to `src/`). Use TypeScript strict mode, and never use `any` without a comment.
+
+## A. AI libs (owner: builder-ai)
+`src/lib/anthropic.ts`
+- `export const CLAUDE_MODEL = "claude-sonnet-5-5"`
+- `export function getAnthropic(): Anthropic | null`. Returns null when `!isAnthropicConfigured()`.
+
+`src/lib/extract.ts`
+- `export async function extractProfile(pdf: Uint8Array, opts?: { filenameHint?: string }): Promise<CandidateProfile>`
+  - **Real mode:** the PDF goes in as a base64 `document` block. A call to the `record_profile` tool uses `tool_choice: {type:"auto"}` plus a system prompt that names the tool, because `claude-sonnet-5-5` returns a 400 for a forced `tool_choice` (`tool` or `any`). The tool uses an `input_schema` built from `CandidateProfileSchema` (`z.toJSONSchema`). The output is re-validated with zod. One retry is allowed on a validation failure; after that it throws `ExtractionError`. Skill names are normalised in the prompt and again in code with `normalizeSkill`.
+  - **Fixture mode:** if `fixtures/profiles/<basename of filenameHint without extension>.json` exists, return it (validated). Otherwise return a generic profile whose name is derived from the filename.
+- `export function normalizeSkill(s: string): string` is a canonical alias map ("JS"→"JavaScript", "TS"→"TypeScript", "k8s"→"Kubernetes", "Postgres"/"PostgreSQL"→"PostgreSQL", "ReactJS"/"React.js"→"React", "Node"/"NodeJS"→"Node.js", "GCP"→"Google Cloud", …). It trims, title-cases unknown skills, and leaves known ones canonical.
+- `export class ExtractionError extends Error`
+
+`src/lib/embedding-text.ts`
+- `export function profileToEmbeddingText(p: CandidateProfile): string`
+- `export function jobToEmbeddingText(j: { title: string; description: string; requiredSkills: string[]; minYears: number }): string`
+
+`src/lib/voyage.ts`
+- `export const EMBEDDING_DIM = 1024`
+- `export async function embed(texts: string[], inputType: "document" | "query"): Promise<number[][]>`
+  - **Real mode:** `fetch` POST to `https://api.voyageai.com/v1/embeddings` with `{ model: "voyage-3.5", input, input_type, output_dimension: 1024 }`.
+  - **Fixture/unconfigured mode:** a deterministic hashed bag-of-words vector (1024 dims, L2-normalised, with lowercased word and skill tokens hashed into buckets). Similar texts then get a higher cosine, and offline ranking stays meaningful.
+
+`src/lib/vector.ts` (raw SQL only, via `prisma.$executeRaw` / `$queryRaw`, with the vector cast as `${literal}::vector`)
+- `export async function setEmbedding(table: "Job" | "Candidate", id: string, vec: number[]): Promise<void>`
+- `export async function hasEmbedding(table: "Job" | "Candidate", id: string): Promise<boolean>`
+- `export async function cosineFit(applicationId: string): Promise<number | null>` returns `1 - (c.embedding <=> j.embedding)`, or null if either side is missing.
+- `export async function rankCandidates(jobId: string, limit = 50): Promise<{ candidateId: string; cosine: number }[]>`
+- `export function toVectorLiteral(vec: number[]): string` returns `"[0.1,0.2,...]"` and validates the length and finiteness.
+
+`src/lib/scoring.ts` (pure)
+- `export function computeScore(i: { cosine: number; candidateSkills: string[]; requiredSkills: string[]; yearsExperience: number | null; minYears: number }): ScoreBreakdown`
+  - `semanticScore = clamp((cosine - 0.2) / 0.7, 0, 1) * 100`. This rescale maps the typical embedding cosine range (0.2–0.9) onto 0–100. Document it.
+  - `skillCoverage` = the share of required skills matched after `normalizeSkill` on both sides, case-insensitive. A job with no required skills gets 100.
+  - `fitScore = round1(0.7*semanticScore + 0.3*skillCoverage)`.
+
+`src/lib/outreach.ts`
+- `export async function draftOutreach(i: { profile: CandidateProfile; job: { title: string; description: string }; score: ScoreBreakdown }): Promise<DraftEmail>`
+  - Claude writes a subject and a 2–3 paragraph body. It cites 2–3 specific profile facts and the role title, invents nothing, stays under 150 words, and includes no links, slots or sign-off. The body is returned as simple `<p>` HTML.
+  - **Fixture mode:** a deterministic template that uses the profile facts.
+- `export function textToHtml(text: string): string` escapes the text and splits it into `<p>` paragraphs on blank lines.
+- `export function htmlToText(html: string): string` is the inverse, used by the editable textarea.
+- `export function composeInviteHtml(i: { bodyHtml: string; slots: Slot[]; bookingUrl: string; timezone: string; recruiterName?: string }): string` appends the slot list (formatted in the timezone), a "Pick a time" button linking to `bookingUrl`, and a sign-off.
+- `export function composeFollowupEmail(i: { candidateName: string; jobTitle: string; bookingUrl: string }): DraftEmail`
+- `export function composeReminderEmail(i: { kind: "REMINDER_24H" | "REMINDER_1H"; candidateName: string; jobTitle: string; startsAt: string; timezone: string; meetUrl: string | null }): DraftEmail`
+
+## B. Integrations (owner: builder-integrations)
+`src/lib/sendgrid.ts`
+- `export async function sendEmail(i: { to: string; subject: string; html: string; customArgs?: Record<string,string> }): Promise<{ status: "SENT" | "LOGGED" | "FAILED"; messageId: string | null; error?: string }>`. It never throws.
+  - **Unconfigured/fixture:** it logs and returns `LOGGED`.
+- `export async function sendOutreachEmail(emailId: string): Promise<{ status: EmailStatus; skipped: boolean }>`. It loads the OutreachEmail with application → candidate.
+  - If the status is already SENT/LOGGED/DELIVERED/OPENED, it returns `skipped: true`.
+  - If the candidate has no email, it marks the row FAILED.
+  - Otherwise it sends with `customArgs: { emailId }` and updates the status, `sendgridMessageId` and `sentAt`.
+
+`src/lib/slots.ts` (pure, no I/O)
+- `export function findOpenSlotsFromBusy(i: { busy: BusyInterval[]; rangeStart: string; rangeEnd: string; durationMin: number; workingHours: WorkingHours; count?: number; now?: string; stepMin?: number }): Slot[]`
+  - Defaults: `count` 3, `stepMin` 30. It only offers slots inside working hours in `workingHours.timezone`, on weekdays, and at least 2h after `now`.
+  - A slot must not overlap any busy interval.
+  - It prefers spreading slots across different days: the first free slot of each day, then fills in.
+  - The timezone math uses `Intl.DateTimeFormat`, with no date library.
+
+`src/lib/calendar.ts`
+- `export async function getGoogleAccessToken(recruiterId: string): Promise<string | null>` calls `(await clerkClient()).users.getUserOauthAccessToken(recruiterId, "google")` and returns the first token, or null.
+- `export async function getCalendarStatus(recruiterId: string): Promise<SettingsDTO["calendar"]>`
+- `export async function getBusy(recruiterId: string, rangeStart: string, rangeEnd: string): Promise<BusyInterval[]>` uses `calendar.freebusy.query` on `primary`.
+  - **Fixture/unconfigured:** a canned busy list (e.g. 12:00–13:00 daily lunch).
+- `export async function findOpenSlots(recruiterId: string, i: { rangeStart: string; rangeEnd: string; durationMin: number; workingHours: WorkingHours; count?: number }): Promise<Slot[]>`
+- `export async function isSlotStillFree(recruiterId: string, slot: Slot): Promise<boolean>`
+- `export async function createInterviewEvent(i: { recruiterId: string; slot: Slot; summary: string; description: string; attendeeEmail: string; attendeeName: string; requestId: string }): Promise<{ eventId: string; meetUrl: string | null }>`
+  - It uses `conferenceData.createRequest` (hangoutsMeet, with `requestId` for idempotency), `conferenceDataVersion: 1` and `sendUpdates: "all"`.
+  - **Fixture:** it returns `{ eventId: "fixture_evt_<requestId>", meetUrl: "https://meet.google.com/fix-ture-<n>" }`.
+
+`src/app/api/sendgrid/events/route.ts` (public POST)
+- It verifies the ECDSA signature with `@sendgrid/eventwebhook`, using headers `X-Twilio-Email-Event-Webhook-Signature` and `-Timestamp` and the raw body. It returns 401 on failure and rejects timestamps older than 10 min.
+- If `SENDGRID_WEBHOOK_PUBLIC_KEY` is unset, it returns 503.
+- It maps `delivered`→DELIVERED and `open`→OPENED (and bounce/dropped→FAILED) by `customArgs.emailId`, falling back to `sg_message_id` (the prefix before the first `.`).
+- A status is never downgraded (OPENED > DELIVERED > SENT). Each event is processed idempotently.
+
+## C. Workflow + API (owner: builder-pipeline)
+`src/lib/blob.ts`
+- `export async function storeResume(name: string, bytes: Uint8Array): Promise<{ url: string }>`
+  - **Blob configured:** `put("resumes/<cuid>-<name>", …, { access: "public" })`.
+  - **Otherwise:** it writes to `.uploads/<id>-<name>` and returns `local:<id>-<name>`.
+- `export async function loadResume(url: string): Promise<Uint8Array>` handles both `https:` and `local:`.
+- `export function resumeHref(url: string): string` returns a browser URL: the Blob URL as-is, or `/api/resumes/<file>` for `local:`.
+
+`src/workflows/candidate-pipeline.ts`
+- `export async function candidatePipeline(applicationId: string)` with `"use workflow"`. It runs the 9 steps in IMPLEMENTATION_PLAN.md. Each `"use step"` re-reads the Application and short-circuits with `isAtOrPast`.
+- Approval hook token: `approval:<applicationId>`, payload `ApprovalDecision`.
+- Booking hook token: `booking:<bookingToken>`, payload `BookingChoice`. It is raced against `sleep("5d")`. On timeout it sends one FOLLOWUP and waits another `5d`, then marks the application EXPIRED.
+- Reminders: sleep until T-24h → REMINDER_24H, then until T-1h → REMINDER_1H. A reminder is skipped if its time has already passed.
+- `WORKFLOW_SLEEP_OVERRIDE` (e.g. `"1m"`), when set, replaces every durable sleep duration so reminders can be tested.
+- On an unrecoverable step error the stage is set to FAILED with `failureReason`.
+
+API routes. All except `/book` and `/api/book` and `/api/sendgrid` require `getRecruiterId()` and check that the recruiter owns the job.
+- `GET /api/jobs` returns `JobSummary[]`. `POST /api/jobs` takes `{title, description, requiredSkills[], minYears}`, creates the job, embeds the JD (best-effort) and returns `{ id }`.
+- `GET /api/jobs/[id]` returns `JobDetail`.
+- `POST /api/jobs/[id]/resumes` takes multipart `files` (PDF only, ≤ 10 MB each, ≤ 20 files). Per file it calls storeResume, creates a Candidate (placeholder name = filename) and upserts an Application. It then calls `start(candidatePipeline, [applicationId])` and saves `workflowRunId`. Returns `{ applications: { id: string; runId: string | null }[] }`.
+- `POST /api/applications/[id]/decision` takes an `ApprovalDecision`. Edits are saved to the DRAFT INVITE email (`draftedBy: "recruiter-edited"`), then `resumeHook("approval:<id>", decision)`. Returns 409 if the stage ≠ DRAFTED.
+- `POST /api/applications/[id]/attendance` takes `{ attended: boolean }` and is only valid from SCHEDULED. It is idempotent.
+- `POST /api/applications/[id]/retry` is only valid from FAILED. It resets the stage to UPLOADED, clears failureReason and starts a new run.
+- `GET /api/metrics?jobId=` returns `Metrics`. `GET /api/settings` / `PUT /api/settings` return `SettingsDTO` (upserting RecruiterSettings).
+- `GET /api/resumes/[file]` streams `.uploads/<file>` (auth required, with a path-traversal guard).
+- `src/app/book/[token]/page.tsx` (public) lists offered slots in the candidate-facing timezone; `POST /api/book/[token]` takes `{ slot }`.
+  - It validates that the slot is one of `offeredSlots` and the interview is OFFERED, then re-checks `isSlotStillFree`.
+  - It then calls `resumeHook("booking:<token>", {slot})`. A second POST after booking returns 409 with the booked slot (replay guard).
+
+`src/lib/metrics.ts`: `export async function getMetrics(recruiterId: string, jobId?: string): Promise<Metrics>`
+
+## D. Dashboard UI (owner: builder-ui)
+`src/app/dashboard/**` and `src/components/**`. It consumes only the API routes and `dto.ts` types above.
+
+## E. Fixtures, seed, E2E (owner: builder-fixtures)
+`fixtures/`, `scripts/make-fixture-pdfs.ts`, `prisma/seed.ts`, `playwright.config.ts`, `tests/e2e/**`.

@@ -1,0 +1,37 @@
+{
+  "name": "Ava Chen",
+  "email": "ava.chen@example.com",
+  "phone": "+1-555-0101",
+  "location": "Seattle, WA",
+  "summary": "Full-stack engineer with 8 years of experience building TypeScript web platforms on React, Next.js, Node.js and PostgreSQL, deployed on AWS. Has led small teams and improved performance and reliability of high-traffic products.",
+  "skills": ["TypeScript", "JavaScript", "React", "Next.js", "Node.js", "PostgreSQL", "AWS", "GraphQL", "Docker", "Terraform", "Jest", "Playwright"],
+  "yearsExperience": 8,
+  "education": [
+    { "institution": "University of Washington", "degree": "BSc", "field": "Computer Science", "startYear": 2012, "endYear": 2016 }
+  ],
+  "experience": [
+    {
+      "company": "Northwind Commerce",
+      "title": "Senior Software Engineer",
+      "startDate": "2020-03",
+      "endDate": null,
+      "highlights": [
+        "Led migration of a React single-page app to Next.js, cutting median page load from 3.1s to 1.2s",
+        "Designed PostgreSQL schema and indexing for an order service handling 2M orders per month",
+        "Introduced Terraform-managed AWS ECS deployments, reducing release time from 40 to 8 minutes",
+        "Mentored four mid-level engineers through code review and pairing"
+      ]
+    },
+    {
+      "company": "Lakeside Software",
+      "title": "Software Engineer",
+      "startDate": "2016-07",
+      "endDate": "2020-02",
+      "highlights": [
+        "Built Node.js REST and GraphQL APIs used by 30 internal and partner applications",
+        "Wrote Playwright and Jest suites that raised coverage from 35% to 82%",
+        "Implemented S3 and CloudFront asset pipeline for a media-heavy product"
+      ]
+    }
+  ]
+}

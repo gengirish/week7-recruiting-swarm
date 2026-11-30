@@ -1,0 +1,36 @@
+{
+  "name": "Marcus Obi",
+  "email": "marcus.obi@example.com",
+  "phone": "+1-555-0102",
+  "location": "Austin, TX",
+  "summary": "Senior full-stack engineer with 7 years of experience shipping SaaS products in TypeScript, React and Node.js. Strong PostgreSQL and AWS background with a focus on API design and developer experience.",
+  "skills": ["TypeScript", "React", "Next.js", "Node.js", "PostgreSQL", "AWS", "Redis", "Docker", "GitHub Actions", "Tailwind CSS"],
+  "yearsExperience": 7,
+  "education": [
+    { "institution": "University of Texas at Austin", "degree": "BS", "field": "Electrical and Computer Engineering", "startYear": 2013, "endYear": 2017 }
+  ],
+  "experience": [
+    {
+      "company": "Brightpath Labs",
+      "title": "Staff Engineer",
+      "startDate": "2022-01",
+      "endDate": null,
+      "highlights": [
+        "Architected a multi-tenant Next.js and Node.js platform serving 400 business customers",
+        "Cut PostgreSQL p95 query latency by 60% through indexing and query rewrites",
+        "Owned AWS cost reduction work that saved roughly 25% of monthly spend"
+      ]
+    },
+    {
+      "company": "Cedar Analytics",
+      "title": "Full-Stack Developer",
+      "startDate": "2017-09",
+      "endDate": "2021-12",
+      "highlights": [
+        "Built React dashboards with real-time updates over WebSockets",
+        "Set up GitHub Actions CI/CD pipelines with automated preview environments",
+        "Integrated Stripe billing and webhooks into a Node.js backend"
+      ]
+    }
+  ]
+}
