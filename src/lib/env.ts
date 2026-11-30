@@ -14,7 +14,11 @@ export const isAnthropicConfigured = () => !isFixtureMode() && has("ANTHROPIC_AP
 export const isVoyageConfigured = () => !isFixtureMode() && has("VOYAGE_API_KEY");
 export const isSendgridConfigured = () => !isFixtureMode() && has("SENDGRID_API_KEY", "SENDGRID_FROM");
 export const isSendgridWebhookConfigured = () => has("SENDGRID_WEBHOOK_PUBLIC_KEY");
-export const isBlobConfigured = () => has("BLOB_READ_WRITE_TOKEN");
+/**
+ * Blob auth: a read-write token, or (stores connected to the project on Vercel) OIDC, where the SDK
+ * pairs the function's OIDC token with BLOB_STORE_ID on its own.
+ */
+export const isBlobConfigured = () => has("BLOB_READ_WRITE_TOKEN") || has("BLOB_STORE_ID");
 /** Google Calendar goes through the recruiter's Clerk Google OAuth token. */
 export const isCalendarConfigured = () => !isFixtureMode() && isClerkConfigured();
 

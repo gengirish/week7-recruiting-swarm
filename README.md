@@ -74,7 +74,7 @@ The project is linked as `recruiting-swarm`. The `vercel-build` script runs `pri
 |---|---|---|
 | `DATABASE_URL`, `DIRECT_URL` | yes | Neon pooled + direct URLs |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | yes | Clerk app "Recruiting Swarm" |
-| `BLOB_READ_WRITE_TOKEN` | yes | Set automatically when a Blob store is connected to the project |
+| `BLOB_STORE_ID` (or `BLOB_READ_WRITE_TOKEN`) | yes | Set when the Blob store `recruiting-swarm-resumes` is connected; auth is OIDC on Vercel. Locally, without either, resumes go to `.uploads/` |
 | `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` | for real parsing/scoring | fixture behaviour without them |
 | `SENDGRID_API_KEY`, `SENDGRID_FROM`, `SENDGRID_WEBHOOK_PUBLIC_KEY` | for real email | emails are stored and logged without them |
 | `APP_URL` | no | defaults to the Vercel production / preview URL |

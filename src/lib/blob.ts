@@ -12,7 +12,7 @@ const safeName = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, "_").slice(-
 /**
  * Stores a resume PDF. Resumes are personal data, so Blob objects are private: they are never
  * linked directly and are served only through the authenticated /api/resumes/[candidateId] route.
- * Without a Blob token (local dev) files go to .uploads/ — never on Vercel, whose filesystem is read-only.
+ * Without Blob credentials (local dev) files go to .uploads/ — never on Vercel, whose filesystem is read-only.
  */
 export async function storeResume(name: string, bytes: Uint8Array): Promise<{ url: string }> {
   const id = randomUUID();
@@ -26,7 +26,7 @@ export async function storeResume(name: string, bytes: Uint8Array): Promise<{ ur
     return { url: blob.url };
   }
   if (process.env.VERCEL) {
-    throw new Error("BLOB_READ_WRITE_TOKEN is not set: connect a Vercel Blob store to this project");
+    throw new Error("No Blob credentials (BLOB_STORE_ID or BLOB_READ_WRITE_TOKEN): connect a Vercel Blob store to this project");
   }
   await mkdir(UPLOAD_DIR, { recursive: true });
   const file = `${id}-${clean}`;
