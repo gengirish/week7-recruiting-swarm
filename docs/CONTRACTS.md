@@ -27,6 +27,7 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
   | `WORKFLOW_NOT_WAITING` | 409 | The workflow hook is gone (already resumed, or the window closed) |
   | `ALREADY_BOOKED` | 409 | Interview already booked. `details.booked` is the slot |
   | `SLOT_TAKEN` | 409 | Calendar shows the slot is busy now |
+  | `CALENDAR_UNAVAILABLE` | 503 | The recruiter's calendar could not be read, so the slot was not confirmed |
   | `SLOT_NOT_OFFERED` | 400 | Slot is not one of the offered slots |
   | `LINK_EXPIRED` | 410 | Booking link expired or cancelled |
   | `INVALID_SIGNATURE` | 401 | Webhook signature missing, stale or invalid |
@@ -87,8 +88,9 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 ## B. Integrations (owner: builder-integrations)
 `src/lib/sendgrid.ts`
 - `export async function sendEmail(i: { to: string; subject: string; html: string; customArgs?: Record<string,string> }): Promise<{ status: "SENT" | "LOGGED" | "FAILED"; messageId: string | null; error?: string }>`. It never throws.
-  - **Unconfigured/fixture:** it logs and returns `LOGGED`.
-- `export async function sendOutreachEmail(emailId: string): Promise<{ status: EmailStatus; skipped: boolean }>`. It loads the OutreachEmail with application → candidate.
+  - **Fixture:** it logs and returns `LOGGED`.
+  - **SendGrid not set up (live mode):** it returns `FAILED` with the reason. The invite step turns that into a `FatalError`, so the application lands in FAILED instead of INVITED.
+- `export async function sendOutreachEmail(emailId: string): Promise<{ status: EmailStatus; skipped: boolean; error?: string }>`. It loads the OutreachEmail with application → candidate.
   - If the status is already SENT/LOGGED/DELIVERED/OPENED, it returns `skipped: true`.
   - If the candidate has no email, it marks the row FAILED.
   - Otherwise it sends with `customArgs: { emailId }` and updates the status, `sendgridMessageId` and `sentAt`.
@@ -105,10 +107,13 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 - `export async function getCalendarStatus(recruiterId: string): Promise<SettingsDTO["calendar"]>`
 - `export async function getBusy(recruiterId: string, rangeStart: string, rangeEnd: string): Promise<BusyInterval[]>` uses `calendar.freebusy.query` on `primary`.
   - **No usable Google token:** it throws `CalendarNotConnectedError` (as does `createInterviewEvent`). Workflow steps turn that into a `FatalError`.
+  - **Google reports an error for the calendar:** it throws, rather than treating the calendar as empty.
   - **Fixture/unconfigured:** a canned busy list (e.g. 12:00–13:00 daily lunch).
 - `export async function findOpenSlots(recruiterId: string, i: { rangeStart: string; rangeEnd: string; durationMin: number; workingHours: WorkingHours; count?: number }): Promise<Slot[]>`
 - `export async function isSlotStillFree(recruiterId: string, slot: Slot): Promise<boolean>`
 - `export async function createInterviewEvent(i: { recruiterId: string; slot: Slot; summary: string; description: string; attendeeEmail: string; attendeeName: string; requestId: string }): Promise<{ eventId: string; meetUrl: string | null }>`
+  - The event id is derived from `requestId`. It returns an existing event with that id, so a retried step never creates a second one.
+  - Otherwise it re-checks `isSlotStillFree` and throws `SlotTakenError` if the time is busy. Workflow steps turn that into a `FatalError`.
   - It uses `conferenceData.createRequest` (hangoutsMeet, with `requestId` for idempotency), `conferenceDataVersion: 1` and `sendUpdates: "all"`.
   - **Fixture:** it returns `{ eventId: "fixture_evt_<requestId>", meetUrl: "https://meet.google.com/fix-ture-<n>" }`.
 
@@ -145,7 +150,7 @@ API routes. All except `/book` and `/api/book` and `/api/sendgrid` require `getR
 - `GET /api/metrics?jobId=` returns `Metrics`. `GET /api/settings` / `PUT /api/settings` return `SettingsDTO` (upserting RecruiterSettings).
 - `GET /api/resumes/[file]` streams `.uploads/<file>` (auth required, with a path-traversal guard).
 - `src/app/book/[token]/page.tsx` (public) lists offered slots in the candidate-facing timezone; `POST /api/book/[token]` takes `{ slot }`.
-  - It validates that the slot is one of `offeredSlots` and the interview is OFFERED, then re-checks `isSlotStillFree`.
+  - It validates that the slot is one of `offeredSlots` and the interview is OFFERED, then re-checks `isSlotStillFree`. If that check fails it returns `CALENDAR_UNAVAILABLE` and books nothing.
   - It then calls `resumeHook("booking:<token>", {slot})`. A second POST after booking returns 409 with the booked slot (replay guard).
 
 `src/lib/metrics.ts`: `export async function getMetrics(recruiterId: string, jobId?: string): Promise<Metrics>`

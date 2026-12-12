@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import freebusy from "../fixtures/google/freebusy.json";
+import freebusyEmpty from "../fixtures/google/freebusy-empty.json";
 import eventInsert from "../fixtures/google/event-insert.json";
 
 const getUserOauthAccessToken = vi.fn();
 const freebusyQuery = vi.fn();
 const eventsInsert = vi.fn();
+const eventsGet = vi.fn();
 const setCredentials = vi.fn();
 const googleLoaded = vi.fn();
 
@@ -21,13 +23,14 @@ vi.mock("googleapis", () => {
           setCredentials = setCredentials;
         },
       },
-      calendar: () => ({ freebusy: { query: freebusyQuery }, events: { insert: eventsInsert } }),
+      calendar: () => ({ freebusy: { query: freebusyQuery }, events: { insert: eventsInsert, get: eventsGet } }),
     },
   };
 });
 
 import {
   CalendarNotConnectedError,
+  SlotTakenError,
   createInterviewEvent,
   findOpenSlots,
   getBusy,
@@ -43,6 +46,8 @@ const saved: Record<string, string | undefined> = {};
 beforeEach(() => {
   for (const k of ENV_KEYS) saved[k] = process.env[k];
   vi.clearAllMocks();
+  // The fixtures use fixed dates; without this, slots fall in the past and none are offered.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-29T00:00:00Z") });
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -51,6 +56,7 @@ afterEach(() => {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
   }
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -136,8 +142,15 @@ describe("unconfigured", () => {
   });
 });
 
+const googleError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+
 describe("google mode", () => {
-  beforeEach(liveEnv);
+  beforeEach(() => {
+    liveEnv();
+    // Default: no event from an earlier attempt, and an empty calendar.
+    eventsGet.mockRejectedValue(googleError(404));
+    freebusyQuery.mockResolvedValue({ data: freebusyEmpty });
+  });
 
   it("reads the token from a paginated clerk response", async () => {
     getUserOauthAccessToken.mockResolvedValue({ data: [{ token: "tok_1", scopes: ["email"] }], totalCount: 1 });
@@ -209,6 +222,15 @@ describe("google mode", () => {
     });
   });
 
+  it("getBusy throws when Google could not look up the calendar", async () => {
+    getUserOauthAccessToken.mockResolvedValue({ data: [{ token: "t", scopes: [] }] });
+    const range = ["2026-11-30T00:00:00Z", "2026-12-05T00:00:00Z"] as const;
+    freebusyQuery.mockResolvedValue({ data: { calendars: { primary: { errors: [{ domain: "global", reason: "notFound" }], busy: [] } } } });
+    await expect(getBusy("u1", ...range)).rejects.toThrow(/notFound/);
+    freebusyQuery.mockResolvedValue({ data: { calendars: {} } });
+    await expect(getBusy("u1", ...range)).rejects.toThrow(/could not return busy times/);
+  });
+
   it("findOpenSlots avoids the real busy blocks", async () => {
     getUserOauthAccessToken.mockResolvedValue({ data: [{ token: "t", scopes: [] }] });
     freebusyQuery.mockResolvedValue({ data: freebusy });
@@ -260,5 +282,55 @@ describe("google mode", () => {
       requestId: "r",
     });
     expect(r.meetUrl).toBe("https://meet.google.com/zzz");
+  });
+
+  describe("booking safely", () => {
+    const input = {
+      recruiterId: "u1",
+      slot: { start: "2026-11-30T06:30:00Z", end: "2026-11-30T07:00:00Z" },
+      summary: "s",
+      description: "d",
+      attendeeEmail: "e@x.com",
+      attendeeName: "E",
+      requestId: "cmxyz0123w",
+    };
+    beforeEach(() => {
+      getUserOauthAccessToken.mockResolvedValue({ data: [{ token: "t", scopes: [] }] });
+    });
+
+    it("does not book a slot that became busy", async () => {
+      freebusyQuery.mockResolvedValue({ data: freebusy }); // busy 06:30-07:30Z
+      await expect(createInterviewEvent(input)).rejects.toBeInstanceOf(SlotTakenError);
+      expect(eventsInsert).not.toHaveBeenCalled();
+    });
+
+    it("uses the same Google-valid event id on every attempt", async () => {
+      eventsInsert.mockResolvedValue({ data: eventInsert });
+      await createInterviewEvent(input);
+      await createInterviewEvent(input);
+      const [a, b] = eventsInsert.mock.calls.map((c) => c[0].requestBody.id);
+      expect(a).toBe(b);
+      expect(a).toMatch(/^[a-v0-9]{5,1024}$/);
+      expect(eventsGet).toHaveBeenCalledWith({ calendarId: "primary", eventId: a });
+    });
+
+    it("a retry reuses the event already created, even though that event makes the slot busy", async () => {
+      eventsGet.mockResolvedValue({ data: { ...eventInsert, status: "confirmed" } });
+      freebusyQuery.mockResolvedValue({ data: freebusy });
+      expect(await createInterviewEvent(input)).toEqual({ eventId: "evt_real_123", meetUrl: "https://meet.google.com/abc-defg-hij" });
+      expect(eventsInsert).not.toHaveBeenCalled();
+    });
+
+    it("returns the other attempt's event when the insert conflicts", async () => {
+      eventsGet.mockRejectedValueOnce(googleError(404)).mockResolvedValueOnce({ data: eventInsert });
+      eventsInsert.mockRejectedValue(googleError(409));
+      expect((await createInterviewEvent(input)).eventId).toBe("evt_real_123");
+    });
+
+    it("passes other Google errors through so the step retries", async () => {
+      eventsGet.mockRejectedValue(googleError(500));
+      await expect(createInterviewEvent(input)).rejects.toThrow("HTTP 500");
+      expect(eventsInsert).not.toHaveBeenCalled();
+    });
   });
 });

@@ -43,10 +43,14 @@ export const POST = withErrors(async (req: Request, { params }: { params: Promis
     return fail("SLOT_NOT_OFFERED", "That time is not one of the offered slots");
   }
 
-  const free = await isSlotStillFree(interview.application.job.recruiterId, slot).catch((err) => {
-    logError("book", "freebusy_failed", err);
-    return true; // do not block the candidate on a transient calendar error; the booking step re-validates
-  });
+  // If the calendar cannot be read, ask the candidate to try again: confirming blind could double-book.
+  let free: boolean;
+  try {
+    free = await isSlotStillFree(interview.application.job.recruiterId, slot);
+  } catch (err) {
+    logError("book", "freebusy_failed", err, { interviewId: interview.id });
+    return fail("CALENDAR_UNAVAILABLE", "We could not check the calendar just now. Please try again in a few minutes.");
+  }
   if (!free) return fail("SLOT_TAKEN", "Sorry, that time was just taken. Please pick another slot.");
 
   try {
