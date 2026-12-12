@@ -76,9 +76,10 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
   - `fitScore = round1(0.7*semanticScore + 0.3*skillCoverage)`.
 
 `src/lib/outreach.ts`
-- `export async function draftOutreach(i: { profile: CandidateProfile; job: { title: string; description: string }; score: ScoreBreakdown }): Promise<DraftEmail>`
+- `export async function draftOutreach(i: { profile: CandidateProfile; job: { title: string; description: string }; score: ScoreBreakdown }): Promise<DraftEmail & { source: DraftSource }>`
   - Claude writes a subject and a 2–3 paragraph body. It cites 2–3 specific profile facts and the role title, invents nothing, stays under 150 words, and includes no links, slots or sign-off. The body is returned as simple `<p>` HTML.
-  - **Fixture mode:** a deterministic template that uses the profile facts.
+  - **Fixture mode:** a deterministic template that uses the profile facts. The same template is the fallback when the Claude call fails or returns unusable output.
+  - `source` is `"claude"` or `"template"`. The workflow stores it as `draftedBy`, and the approval preview shows a notice for template drafts.
 - `export function textToHtml(text: string): string` escapes the text and splits it into `<p>` paragraphs on blank lines.
 - `export function htmlToText(html: string): string` is the inverse, used by the editable textarea.
 - `export function composeInviteHtml(i: { bodyHtml: string; slots: Slot[]; bookingUrl: string; timezone: string; recruiterName?: string }): string` appends the slot list (formatted in the timezone), a "Pick a time" button linking to `bookingUrl`, and a sign-off.

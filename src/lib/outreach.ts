@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { CLAUDE_MODEL, getAnthropic } from "@/lib/anthropic";
 import { logError } from "@/lib/log";
-import type { CandidateProfile, DraftEmail, ScoreBreakdown, Slot } from "@/lib/types";
+import type { CandidateProfile, DraftEmail, DraftSource, ScoreBreakdown, Slot } from "@/lib/types";
 
 const TOOL_NAME = "write_outreach";
 
@@ -71,7 +71,7 @@ export async function draftOutreach(i: {
   profile: CandidateProfile;
   job: { title: string; description: string };
   score: ScoreBreakdown;
-}): Promise<DraftEmail> {
+}): Promise<DraftEmail & { source: DraftSource }> {
   const client = getAnthropic();
   if (client) {
     try {
@@ -111,7 +111,7 @@ export async function draftOutreach(i: {
       );
       const input = block?.input as { subject?: unknown; body?: unknown } | undefined;
       if (input && typeof input.subject === "string" && typeof input.body === "string" && input.body.trim()) {
-        return { subject: input.subject.trim(), bodyHtml: textToHtml(input.body) };
+        return { subject: input.subject.trim(), bodyHtml: textToHtml(input.body), source: "claude" };
       }
       logError("outreach", "bad_tool_output", new Error("missing subject/body"));
     } catch (err) {
@@ -119,7 +119,7 @@ export async function draftOutreach(i: {
     }
   }
   const f = fixtureDraft(i.profile, i.job.title);
-  return { subject: f.subject, bodyHtml: textToHtml(f.body) };
+  return { subject: f.subject, bodyHtml: textToHtml(f.body), source: "template" };
 }
 
 function formatSlot(slot: Slot, timezone: string): string {

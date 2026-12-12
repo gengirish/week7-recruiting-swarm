@@ -124,7 +124,7 @@ model OutreachEmail {
   kind              EmailKind
   subject           String
   bodyHtml          String
-  draftedBy         String      @default("claude") // "claude" | "recruiter-edited" | "system"
+  draftedBy         String      @default("claude") // "claude" | "template" | "recruiter-edited" | "system"
   status            EmailStatus @default(DRAFT)
   sendgridMessageId String?
   sentAt            DateTime?
