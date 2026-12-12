@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import type Anthropic from "@anthropic-ai/sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { __setAnthropicForTests } from "@/lib/anthropic";
 import {
   composeFollowupEmail,
@@ -48,10 +49,49 @@ describe("draftOutreach fixture mode", () => {
     const a = await draftOutreach({ profile, job: { title: "Staff Engineer", description: "d" }, score });
     const b = await draftOutreach({ profile, job: { title: "Staff Engineer", description: "d" }, score });
     expect(a).toEqual(b);
+    expect(a.source).toBe("template");
     expect(a.subject).toContain("Staff Engineer");
     expect(a.bodyHtml).toContain("Senior Engineer at Acme &amp; Co");
     expect(a.bodyHtml).not.toContain("<b>");
     expect(a.bodyHtml).toContain("<p>");
+  });
+});
+
+describe("draftOutreach source", () => {
+  const score = computeScore({
+    cosine: 0.6,
+    candidateSkills: profile.skills,
+    requiredSkills: ["React"],
+    yearsExperience: 6,
+    minYears: 3,
+  });
+  const input = { profile, job: { title: "Staff Engineer", description: "d" }, score };
+  const fakeClient = (create: () => Promise<unknown>) =>
+    __setAnthropicForTests({ messages: { create } } as unknown as Anthropic);
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reports claude when the tool call is usable", async () => {
+    fakeClient(async () => ({
+      content: [{ type: "tool_use", id: "t1", name: "write_outreach", input: { subject: " Hello ", body: "Hi Asha" } }],
+    }));
+    expect(await draftOutreach(input)).toEqual({ subject: "Hello", bodyHtml: "<p>Hi Asha</p>", source: "claude" });
+  });
+
+  it("reports template when the Claude call throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fakeClient(async () => {
+      throw new Error("overloaded");
+    });
+    const d = await draftOutreach(input);
+    expect(d.source).toBe("template");
+    expect(d.bodyHtml).toContain("Staff Engineer");
+  });
+
+  it("reports template when Claude returns no usable tool call", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fakeClient(async () => ({ content: [{ type: "text", text: "Sure!" }] }));
+    expect((await draftOutreach(input)).source).toBe("template");
   });
 });
 

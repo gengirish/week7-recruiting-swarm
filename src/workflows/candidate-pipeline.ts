@@ -192,12 +192,12 @@ async function draftOutreachStep(applicationId: string): Promise<void> {
   await prisma.$transaction([
     prisma.outreachEmail.upsert({
       where: { applicationId_kind: { applicationId, kind: "INVITE" } },
-      create: { applicationId, kind: "INVITE", subject: draft.subject, bodyHtml: draft.bodyHtml, draftedBy: "claude", status: "DRAFT" },
-      update: { subject: draft.subject, bodyHtml: draft.bodyHtml, draftedBy: "claude", status: "DRAFT" },
+      create: { applicationId, kind: "INVITE", subject: draft.subject, bodyHtml: draft.bodyHtml, draftedBy: draft.source, status: "DRAFT" },
+      update: { subject: draft.subject, bodyHtml: draft.bodyHtml, draftedBy: draft.source, status: "DRAFT" },
     }),
     prisma.application.update({ where: { id: app.id }, data: { stage: "DRAFTED", draftedAt: new Date() } }),
   ]);
-  logEvent(SCOPE, "drafted", { applicationId });
+  logEvent(SCOPE, "drafted", { applicationId, draftedBy: draft.source });
 }
 
 async function readStage(applicationId: string) {

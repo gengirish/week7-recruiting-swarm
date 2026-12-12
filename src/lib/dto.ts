@@ -26,7 +26,7 @@ export type OutreachEmailDTO = {
   kind: EmailKind;
   subject: string;
   bodyHtml: string;
-  draftedBy: string;
+  draftedBy: string; // "claude" | "template" | "recruiter-edited" | "system"
   status: EmailStatus;
   sentAt: string | null;
 };

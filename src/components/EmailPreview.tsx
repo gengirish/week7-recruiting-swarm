@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
-import { Check, X } from "lucide-react";
+import { AlertTriangle, Check, X } from "lucide-react";
 import type { OutreachEmailDTO } from "@/lib/dto";
 import type { ApprovalDecision } from "@/lib/types";
 
@@ -61,6 +61,15 @@ export function EmailPreview({
 
   return (
     <div className="space-y-3">
+      {email.draftedBy === "template" && (
+        <p
+          data-testid="template-draft-notice"
+          className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+        >
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
+          <span>Claude did not write this draft. It comes from a basic template, so review and personalise it before sending.</span>
+        </p>
+      )}
       <iframe
         title="Email preview"
         sandbox=""

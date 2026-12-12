@@ -56,6 +56,9 @@ export type WorkingHours = {
 
 export type DraftEmail = { subject: string; bodyHtml: string };
 
+/** Who wrote an outreach draft: Claude, or the built-in template used when Claude is unavailable or fails. */
+export type DraftSource = "claude" | "template";
+
 /** Payload the dashboard sends to resume the approval hook. */
 export const ApprovalDecisionSchema = z.discriminatedUnion("approve", [
   z.object({ approve: z.literal(true), editedSubject: z.string().optional(), editedBody: z.string().optional() }),
