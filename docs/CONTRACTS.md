@@ -41,11 +41,15 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 - `export function getAnthropic(): Anthropic | null`. Returns null when `!isAnthropicConfigured()`.
 
 `src/lib/extract.ts`
-- `export async function extractProfile(pdf: Uint8Array, opts?: { filenameHint?: string }): Promise<CandidateProfile>`
+- `export async function extractProfile(pdf: Uint8Array, opts?: { filenameHint?: string; trace?: ParseTraceRecorder }): Promise<CandidateProfile>`
   - **Real mode:** the PDF goes in as a base64 `document` block. A call to the `record_profile` tool uses `tool_choice: {type:"auto"}` plus a system prompt that names the tool, because `claude-sonnet-5-5` returns a 400 for a forced `tool_choice` (`tool` or `any`). The tool uses an `input_schema` built from `CandidateProfileSchema` (`z.toJSONSchema`). The output is re-validated with zod. One retry is allowed on a validation failure; after that it throws `ExtractionError`. Skill names are normalised in the prompt and again in code with `normalizeSkill`.
   - **Fixture mode:** if `fixtures/profiles/<basename of filenameHint without extension>.json` exists, return it (validated). Otherwise return a generic profile whose name is derived from the filename.
+  - **Trace:** when `trace` is passed, every step is recorded on it, including when extraction throws. Reasoning comes from `thinking: {type: "adaptive", display: "summarized"}`; never prompt the model to write out its reasoning, which can trigger a refusal.
 - `export function normalizeSkill(s: string): string` is a canonical alias map ("JS"→"JavaScript", "TS"→"TypeScript", "k8s"→"Kubernetes", "Postgres"/"PostgreSQL"→"PostgreSQL", "ReactJS"/"React.js"→"React", "Node"/"NodeJS"→"Node.js", "GCP"→"Google Cloud", …). It trims, title-cases unknown skills, and leaves known ones canonical.
 - `export class ExtractionError extends Error`
+
+`src/lib/parse-trace.ts` (pure)
+- `export function createParseTrace(): ParseTraceRecorder` collects `ParseTraceStep`s in four lanes: `pipeline`, `claude`, `validation`, `skills`. `parseResume` stores `build()` in `Candidate.parseTrace`, on success and on failure. A re-parse overwrites it.
 
 `src/lib/embedding-text.ts`
 - `export function profileToEmbeddingText(p: CandidateProfile): string`
@@ -100,6 +104,7 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 - `export async function getGoogleAccessToken(recruiterId: string): Promise<string | null>` calls `(await clerkClient()).users.getUserOauthAccessToken(recruiterId, "google")` and returns the first token, or null.
 - `export async function getCalendarStatus(recruiterId: string): Promise<SettingsDTO["calendar"]>`
 - `export async function getBusy(recruiterId: string, rangeStart: string, rangeEnd: string): Promise<BusyInterval[]>` uses `calendar.freebusy.query` on `primary`.
+  - **No usable Google token:** it throws `CalendarNotConnectedError` (as does `createInterviewEvent`). Workflow steps turn that into a `FatalError`.
   - **Fixture/unconfigured:** a canned busy list (e.g. 12:00–13:00 daily lunch).
 - `export async function findOpenSlots(recruiterId: string, i: { rangeStart: string; rangeEnd: string; durationMin: number; workingHours: WorkingHours; count?: number }): Promise<Slot[]>`
 - `export async function isSlotStillFree(recruiterId: string, slot: Slot): Promise<boolean>`
@@ -132,6 +137,7 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 API routes. All except `/book` and `/api/book` and `/api/sendgrid` require `getRecruiterId()` and check that the recruiter owns the job.
 - `GET /api/jobs` returns `JobSummary[]`. `POST /api/jobs` takes `{title, description, requiredSkills[], minYears}`, creates the job, embeds the JD (best-effort) and returns `{ id }`.
 - `GET /api/jobs/[id]` returns `JobDetail`.
+- `GET /api/applications/[id]/trace` returns `ParseTraceDTO` (`{ trace: null }` when none was recorded). It is separate from `JobDetail` because the board polls that every 5 s.
 - `POST /api/jobs/[id]/resumes` takes multipart `files` (PDF only, ≤ 10 MB each, ≤ 20 files). Per file it calls storeResume, creates a Candidate (placeholder name = filename) and upserts an Application. It then calls `start(candidatePipeline, [applicationId])` and saves `workflowRunId`. Returns `{ applications: { id: string; runId: string | null }[] }`.
 - `POST /api/applications/[id]/decision` takes an `ApprovalDecision`. Edits are saved to the DRAFT INVITE email (`draftedBy: "recruiter-edited"`), then `resumeHook("approval:<id>", decision)`. Returns 409 if the stage ≠ DRAFTED.
 - `POST /api/applications/[id]/attendance` takes `{ attended: boolean }` and is only valid from SCHEDULED. It is idempotent.

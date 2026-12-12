@@ -10,7 +10,7 @@ import { hasEmbedding } from "@/lib/vector";
 import { z } from "zod";
 
 export const applicationInclude = {
-  candidate: true,
+  candidate: { omit: { parseTrace: true } }, // large; served on demand by /api/applications/[id]/trace
   emails: { orderBy: { createdAt: "asc" } },
   interview: true,
 } satisfies Prisma.ApplicationInclude;

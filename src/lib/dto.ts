@@ -3,6 +3,7 @@
  * Dates are ISO strings. All responses are wrapped in ApiResponse<T> (src/lib/api-response.ts).
  */
 import type { EmailKind, EmailStatus, InterviewStatus, JobStatus, Stage } from "@prisma/client";
+import type { ParseTrace } from "@/lib/parse-trace";
 import type { CandidateProfile, ScoreBreakdown, Slot } from "@/lib/types";
 
 export type StageCounts = Partial<Record<Stage, number>>;
@@ -68,6 +69,9 @@ export type ApplicationDTO = {
   interview: InterviewDTO | null;
 };
 
+/** GET /api/applications/[id]/trace. Null when nothing is recorded: not parsed yet, or parsed before traces existed. */
+export type ParseTraceDTO = { trace: ParseTrace | null };
+
 /** GET /api/jobs/[id] */
 export type JobDetail = {
   id: string;
@@ -97,5 +101,12 @@ export type SettingsDTO = {
   workdayStartHour: number;
   workdayEndHour: number;
   interviewMinutes: number;
-  calendar: { connected: boolean; hasCalendarScope: boolean; scopes: string[]; mode: "google" | "fixture" | "unconfigured" };
+  calendar: {
+    connected: boolean;
+    hasCalendarScope: boolean;
+    scopes: string[];
+    mode: "google" | "fixture" | "unconfigured";
+    /** Why the calendar is not connected, when known. */
+    problem?: string;
+  };
 };
