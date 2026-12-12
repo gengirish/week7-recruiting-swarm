@@ -3,6 +3,7 @@
  * Dates are ISO strings. All responses are wrapped in ApiResponse<T> (src/lib/api-response.ts).
  */
 import type { EmailKind, EmailStatus, InterviewStatus, JobStatus, Stage } from "@prisma/client";
+import type { ParseTrace } from "@/lib/parse-trace";
 import type { CandidateProfile, ScoreBreakdown, Slot } from "@/lib/types";
 
 export type StageCounts = Partial<Record<Stage, number>>;
@@ -67,6 +68,9 @@ export type ApplicationDTO = {
   emails: OutreachEmailDTO[];
   interview: InterviewDTO | null;
 };
+
+/** GET /api/applications/[id]/trace. Null when nothing is recorded: not parsed yet, or parsed before traces existed. */
+export type ParseTraceDTO = { trace: ParseTrace | null };
 
 /** GET /api/jobs/[id] */
 export type JobDetail = {

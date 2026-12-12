@@ -83,6 +83,7 @@ model Candidate {
   embedding       Unsupported("vector(1024)")?
   parseSource     String                       @default("claude")
   rawExtraction   Json?
+  parseTrace      Json? // ParseTrace: what happened while parsing, incl. Claude's reasoning summary
   createdAt       DateTime                     @default(now())
   updatedAt       DateTime                     @updatedAt
   applications    Application[]

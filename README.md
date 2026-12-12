@@ -35,7 +35,7 @@ Every step re-reads its row and short-circuits when the application is already p
 
 | Concern | Choice |
 |---|---|
-| Resume parsing | Claude (`claude-sonnet-5-5`) reads the PDF as a document block and returns a zod-validated `CandidateProfile` via a tool call |
+| Resume parsing | Claude (`claude-sonnet-5-5`) reads the PDF as a document block and returns a zod-validated `CandidateProfile` via a tool call. Open a candidate and choose **Parser reasoning** to see each step, with Claude's reasoning summary, as a swimlane |
 | Embeddings | Voyage AI `voyage-3.5`, 1024 dims, stored in pgvector with HNSW cosine indexes |
 | Fit score | `0.7 × semantic (cosine rescaled 0.2–0.9 → 0–100) + 0.3 × required-skill coverage` |
 | Orchestration | Vercel Workflow: durable steps, hooks for approval and booking, durable sleeps for reminders |

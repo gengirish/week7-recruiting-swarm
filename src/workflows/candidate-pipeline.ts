@@ -17,6 +17,7 @@ import { jobToEmbeddingText, profileToEmbeddingText } from "@/lib/embedding-text
 import { extractProfile } from "@/lib/extract";
 import { logError, logEvent } from "@/lib/log";
 import { composeFollowupEmail, composeInviteHtml, composeReminderEmail, draftOutreach } from "@/lib/outreach";
+import { createParseTrace } from "@/lib/parse-trace";
 import { prisma } from "@/lib/prisma";
 import { computeScore } from "@/lib/scoring";
 import { sendOutreachEmail } from "@/lib/sendgrid";
@@ -87,8 +88,21 @@ async function parseResume(applicationId: string): Promise<void> {
   const app = await loadApp(applicationId);
   if (!shouldRunStep(app.stage, "PARSED")) return;
 
-  const bytes = await loadResume(app.candidate.resumeBlobUrl);
-  const profile = await extractProfile(bytes, { filenameHint: app.candidate.name });
+  const trace = createParseTrace();
+  let profile: CandidateProfile;
+  try {
+    const bytes = await loadResume(app.candidate.resumeBlobUrl);
+    trace.add({ lane: "pipeline", title: "Loaded the PDF", summary: `${Math.max(1, Math.round(bytes.length / 1024))} KB` });
+    profile = await extractProfile(bytes, { filenameHint: app.candidate.name, trace });
+  } catch (err) {
+    // Keep the trace of a failed parse: that is when the recruiter most needs to see what happened.
+    trace.add({ lane: "pipeline", title: "Parsing stopped", summary: "No profile saved", status: "error", text: errMessage(err) });
+    await prisma.candidate
+      .update({ where: { id: app.candidateId }, data: { parseTrace: trace.build() } })
+      .catch((e: unknown) => logError(SCOPE, "trace_save_failed", e, { applicationId }));
+    throw err;
+  }
+  trace.add({ lane: "pipeline", title: "Saved the profile", summary: "Ready for scoring" });
   // TODO: if a different Candidate with the same email already exists, merge/dedupe. For now just update this one.
   await prisma.$transaction([
     prisma.candidate.update({
@@ -105,6 +119,7 @@ async function parseResume(applicationId: string): Promise<void> {
         experience: profile.experience as unknown as Prisma.InputJsonValue,
         rawExtraction: profile as unknown as Prisma.InputJsonValue,
         parseSource: "claude",
+        parseTrace: trace.build(),
       },
     }),
     prisma.application.update({ where: { id: app.id }, data: { stage: "PARSED", parsedAt: new Date() } }),
