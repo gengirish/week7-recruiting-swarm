@@ -97,5 +97,12 @@ export type SettingsDTO = {
   workdayStartHour: number;
   workdayEndHour: number;
   interviewMinutes: number;
-  calendar: { connected: boolean; hasCalendarScope: boolean; scopes: string[]; mode: "google" | "fixture" | "unconfigured" };
+  calendar: {
+    connected: boolean;
+    hasCalendarScope: boolean;
+    scopes: string[];
+    mode: "google" | "fixture" | "unconfigured";
+    /** Why the calendar is not connected, when known. */
+    problem?: string;
+  };
 };

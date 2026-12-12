@@ -27,6 +27,7 @@ vi.mock("googleapis", () => {
 });
 
 import {
+  CalendarNotConnectedError,
   createInterviewEvent,
   findOpenSlots,
   getBusy,
@@ -149,6 +150,37 @@ describe("google mode", () => {
     expect(await getGoogleAccessToken("u1")).toBeNull();
     getUserOauthAccessToken.mockRejectedValue(new Error("boom"));
     expect(await getGoogleAccessToken("u1")).toBeNull();
+  });
+
+  describe("when the Google token is unavailable", () => {
+    const range = ["2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z"] as const;
+    const clerkError = (code: string) => Object.assign(new Error("Bad Request"), { status: 400, errors: [{ code, message: code }] });
+
+    it("getBusy throws instead of reporting an empty calendar", async () => {
+      getUserOauthAccessToken.mockResolvedValue({ data: [], totalCount: 0 });
+      await expect(getBusy("u1", ...range)).rejects.toBeInstanceOf(CalendarNotConnectedError);
+      expect(freebusyQuery).not.toHaveBeenCalled();
+    });
+
+    it("names Clerk's shared credentials as the cause", async () => {
+      getUserOauthAccessToken.mockRejectedValue(clerkError("oauth_shared_credentials_token_retrieval_not_supported"));
+      await expect(getBusy("u1", ...range)).rejects.toThrow(/shared development credentials/);
+      await expect(getBusy("u1", ...range)).rejects.toBeInstanceOf(CalendarNotConnectedError);
+      const st = await getCalendarStatus("u1");
+      expect(st.connected).toBe(false);
+      expect(st.problem).toMatch(/shared development credentials/);
+    });
+
+    it("asks for a reconnect when the stored token predates custom credentials", async () => {
+      getUserOauthAccessToken.mockRejectedValue(clerkError("oauth_shared_credentials_stored_token_not_retrievable"));
+      await expect(getBusy("u1", ...range)).rejects.toThrow(/connect Google again/);
+    });
+
+    it("keeps other Clerk errors retryable", async () => {
+      const outage = new Error("clerk down");
+      getUserOauthAccessToken.mockRejectedValue(outage);
+      await expect(getBusy("u1", ...range)).rejects.toBe(outage);
+    });
   });
 
   it("reports calendar scope status", async () => {

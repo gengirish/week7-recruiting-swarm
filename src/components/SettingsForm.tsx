@@ -82,6 +82,7 @@ function SettingsInner({ data, onSaved }: { data: SettingsDTO; onSaved: (s: Sett
           {cal.connected ? "Connected" : "Not connected"}
           {cal.connected && !cal.hasCalendarScope && " - calendar scope missing, reconnect Google with calendar access"}
         </p>
+        {cal.problem && <p className="mt-1 text-sm text-red-700">{cal.problem}</p>}
         {cal.scopes.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-1">
             {cal.scopes.map((s) => (

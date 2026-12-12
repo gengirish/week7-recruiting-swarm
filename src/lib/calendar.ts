@@ -10,29 +10,61 @@ const DAY_MS = 24 * 60 * 60_000;
 
 type TokenInfo = { token: string; scopes: string[] };
 
-async function getGoogleToken(recruiterId: string): Promise<TokenInfo | null> {
+/** The recruiter's calendar cannot be reached until someone changes the setup; retrying will not help. */
+export class CalendarNotConnectedError extends Error {
+  override name = "CalendarNotConnectedError";
+}
+
+const NO_TOKEN = "No Google account with a usable token; sign out and sign in with Google to connect it";
+
+/** Clerk error codes that need a setup change. Anything else (outage, rate limit) is worth retrying. */
+const CLERK_SETUP_ERRORS: Record<string, string> = {
+  oauth_shared_credentials_token_retrieval_not_supported:
+    "Clerk's Google connection uses shared development credentials, which cannot access calendars; set custom Google OAuth credentials in the Clerk Dashboard, then connect Google again",
+  oauth_shared_credentials_stored_token_not_retrievable:
+    "This Google account was linked before custom credentials were set up; connect Google again",
+};
+
+function clerkErrorCode(err: unknown): string | undefined {
+  return (err as { errors?: { code?: string }[] } | null)?.errors?.[0]?.code;
+}
+
+/** Throws CalendarNotConnectedError when setup is missing; other Clerk errors pass through unchanged. */
+async function requireGoogleToken(recruiterId: string): Promise<TokenInfo> {
+  let first: { token: string; scopes?: string[] } | undefined;
   try {
     const client = await clerkClient();
     const res = await client.users.getUserOauthAccessToken(recruiterId, "google");
     // Clerk v7 returns a paginated { data, totalCount }; tolerate a bare array too.
     const list = Array.isArray(res) ? res : (res?.data ?? []);
-    const first = list.find((t) => !!t.token);
-    return first ? { token: first.token, scopes: first.scopes ?? [] } : null;
+    first = list.find((t) => !!t.token);
   } catch (err) {
-    logError("calendar", "token_lookup_failed", err, { recruiterId });
-    return null;
+    logError("calendar", "token_lookup_failed", err, { recruiterId, code: clerkErrorCode(err) });
+    const problem = CLERK_SETUP_ERRORS[clerkErrorCode(err) ?? ""];
+    if (problem) throw new CalendarNotConnectedError(problem);
+    throw err;
   }
+  if (!first) throw new CalendarNotConnectedError(NO_TOKEN);
+  return { token: first.token, scopes: first.scopes ?? [] };
 }
 
 export async function getGoogleAccessToken(recruiterId: string): Promise<string | null> {
-  return (await getGoogleToken(recruiterId))?.token ?? null;
+  return requireGoogleToken(recruiterId).then(
+    (t) => t.token,
+    () => null,
+  );
 }
 
 export async function getCalendarStatus(recruiterId: string): Promise<SettingsDTO["calendar"]> {
   if (isFixtureMode()) return { connected: false, hasCalendarScope: false, scopes: [], mode: "fixture" };
   if (!isCalendarConfigured()) return { connected: false, hasCalendarScope: false, scopes: [], mode: "unconfigured" };
-  const t = await getGoogleToken(recruiterId);
-  if (!t) return { connected: false, hasCalendarScope: false, scopes: [], mode: "google" };
+  let t: TokenInfo;
+  try {
+    t = await requireGoogleToken(recruiterId);
+  } catch (err) {
+    const problem = err instanceof CalendarNotConnectedError ? err.message : "Could not reach Clerk to check the Google connection";
+    return { connected: false, hasCalendarScope: false, scopes: [], mode: "google", problem };
+  }
   return {
     connected: true,
     hasCalendarScope: t.scopes.some((s) => s.includes("calendar")),
@@ -68,11 +100,8 @@ async function googleCalendar(accessToken: string): Promise<calendar_v3.Calendar
 
 export async function getBusy(recruiterId: string, rangeStart: string, rangeEnd: string): Promise<BusyInterval[]> {
   if (!googleEnabled()) return fixtureBusy(rangeStart, rangeEnd);
-  const token = await getGoogleAccessToken(recruiterId);
-  if (!token) {
-    logEvent("calendar", "no_google_token", { recruiterId });
-    return [];
-  }
+  // Never treat a missing token as an empty calendar: that offers candidates slots we cannot book.
+  const { token } = await requireGoogleToken(recruiterId);
   const cal = await googleCalendar(token);
   const res = await cal.freebusy.query({
     requestBody: { timeMin: rangeStart, timeMax: rangeEnd, items: [{ id: "primary" }] },
@@ -119,8 +148,7 @@ export async function createInterviewEvent(i: {
     logEvent("calendar", "event_fixture", { requestId: i.requestId, slot: i.slot });
     return result;
   }
-  const token = await getGoogleAccessToken(i.recruiterId);
-  if (!token) throw new Error("Recruiter has no Google access token; reconnect Google in settings");
+  const { token } = await requireGoogleToken(i.recruiterId);
   const cal = await googleCalendar(token);
   const res = await cal.events.insert({
     calendarId: "primary",

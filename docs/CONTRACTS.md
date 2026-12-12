@@ -100,6 +100,7 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 - `export async function getGoogleAccessToken(recruiterId: string): Promise<string | null>` calls `(await clerkClient()).users.getUserOauthAccessToken(recruiterId, "google")` and returns the first token, or null.
 - `export async function getCalendarStatus(recruiterId: string): Promise<SettingsDTO["calendar"]>`
 - `export async function getBusy(recruiterId: string, rangeStart: string, rangeEnd: string): Promise<BusyInterval[]>` uses `calendar.freebusy.query` on `primary`.
+  - **No usable Google token:** it throws `CalendarNotConnectedError` (as does `createInterviewEvent`). Workflow steps turn that into a `FatalError`.
   - **Fixture/unconfigured:** a canned busy list (e.g. 12:00–13:00 daily lunch).
 - `export async function findOpenSlots(recruiterId: string, i: { rangeStart: string; rangeEnd: string; durationMin: number; workingHours: WorkingHours; count?: number }): Promise<Slot[]>`
 - `export async function isSlotStillFree(recruiterId: string, slot: Slot): Promise<boolean>`

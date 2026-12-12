@@ -10,7 +10,7 @@
 import { FatalError, createHook, sleep } from "workflow";
 import { Prisma, type EmailKind } from "@prisma/client";
 import { loadResume } from "@/lib/blob";
-import { createInterviewEvent, findOpenSlots } from "@/lib/calendar";
+import { CalendarNotConnectedError, createInterviewEvent, findOpenSlots } from "@/lib/calendar";
 import { appUrl } from "@/lib/env";
 import { embed } from "@/lib/voyage";
 import { jobToEmbeddingText, profileToEmbeddingText } from "@/lib/embedding-text";
@@ -66,6 +66,11 @@ async function loadSettings(recruiterId: string) {
 }
 
 const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Calendar setup problems need a person, so fail the step at once instead of retrying. */
+const failIfNotConnected = (e: unknown): never => {
+  throw e instanceof CalendarNotConnectedError ? new FatalError(e.message) : e;
+};
 
 // ---------------------------------------------------------------------------------------------
 // Steps
@@ -223,7 +228,7 @@ async function createOffer(applicationId: string): Promise<Offer> {
     durationMin: settings.interviewMinutes,
     workingHours: { timezone: settings.timezone, startHour: settings.workdayStartHour, endHour: settings.workdayEndHour },
     count: 3,
-  });
+  }).catch(failIfNotConnected);
   if (slots.length === 0) throw new FatalError("No open calendar slots in the next 7 days");
   const interview = await prisma.interview.upsert({
     where: { applicationId },
@@ -315,7 +320,7 @@ async function bookInterview(applicationId: string, slot: Slot): Promise<{ start
     attendeeEmail: app.candidate.email,
     attendeeName: app.candidate.name,
     requestId: iv.id,
-  });
+  }).catch(failIfNotConnected);
   await prisma.$transaction([
     prisma.interview.update({
       where: { id: iv.id },
