@@ -15,6 +15,11 @@ export class CalendarNotConnectedError extends Error {
   override name = "CalendarNotConnectedError";
 }
 
+/** The slot was free when offered but the calendar is busy now; retrying the same slot will not help. */
+export class SlotTakenError extends Error {
+  override name = "SlotTakenError";
+}
+
 const NO_TOKEN = "No Google account with a usable token; sign out and sign in with Google to connect it";
 
 /** Clerk error codes that need a setup change. Anything else (outage, rate limit) is worth retrying. */
@@ -106,8 +111,13 @@ export async function getBusy(recruiterId: string, rangeStart: string, rangeEnd:
   const res = await cal.freebusy.query({
     requestBody: { timeMin: rangeStart, timeMax: rangeEnd, items: [{ id: "primary" }] },
   });
-  const busy = res.data.calendars?.primary?.busy ?? [];
-  return busy.flatMap((b) => (b.start && b.end ? [{ start: b.start, end: b.end }] : []));
+  // Google reports a failed lookup inside a 200 response; reading that as "no busy times" would double-book.
+  const primary = res.data.calendars?.primary;
+  if (!primary || primary.errors?.length) {
+    const reasons = primary?.errors?.map((e) => e.reason ?? "unknown").join(", ") || "no result for the primary calendar";
+    throw new Error(`Google Calendar could not return busy times: ${reasons}`);
+  }
+  return (primary.busy ?? []).flatMap((b) => (b.start && b.end ? [{ start: b.start, end: b.end }] : []));
 }
 
 export async function findOpenSlots(
@@ -131,6 +141,35 @@ function fixtureN(requestId: string): number {
   return h;
 }
 
+/** Same id for every attempt, so a retried step cannot create a second event. Hex fits Google's allowed characters (0-9, a-v). */
+const eventIdFor = (requestId: string) => `iv${Buffer.from(requestId).toString("hex")}`;
+
+function googleStatus(err: unknown): number {
+  const e = err as { status?: number; code?: number | string; response?: { status?: number } } | null;
+  return Number(e?.status ?? e?.response?.status ?? e?.code);
+}
+
+/** The event with this id, or null when it does not exist or was deleted. */
+async function findEvent(cal: calendar_v3.Calendar, eventId: string): Promise<calendar_v3.Schema$Event | null> {
+  try {
+    const { data } = await cal.events.get({ calendarId: "primary", eventId });
+    return data.status === "cancelled" ? null : data;
+  } catch (err) {
+    if (googleStatus(err) === 404) return null;
+    throw err;
+  }
+}
+
+function toEventResult(ev: calendar_v3.Schema$Event, eventId: string): { eventId: string; meetUrl: string | null } {
+  const meetUrl =
+    ev.hangoutLink ?? ev.conferenceData?.entryPoints?.find((e) => e.entryPointType === "video")?.uri ?? null;
+  return { eventId: ev.id ?? eventId, meetUrl };
+}
+
+/**
+ * Creates the event, or returns the one an earlier attempt with the same requestId already created.
+ * Throws SlotTakenError when the calendar is now busy at that time.
+ */
 export async function createInterviewEvent(i: {
   recruiterId: string;
   slot: Slot;
@@ -150,11 +189,21 @@ export async function createInterviewEvent(i: {
   }
   const { token } = await requireGoogleToken(i.recruiterId);
   const cal = await googleCalendar(token);
-  const res = await cal.events.insert({
+  const eventId = eventIdFor(i.requestId);
+
+  // Look for our own event before checking free/busy: after a half-finished attempt, it is what makes the slot busy.
+  const existing = await findEvent(cal, eventId);
+  if (existing) return toEventResult(existing, eventId);
+  if (!(await isSlotStillFree(i.recruiterId, i.slot))) {
+    throw new SlotTakenError("The chosen time is no longer free on the recruiter's calendar; retry to offer new times");
+  }
+
+  const insert = {
     calendarId: "primary",
     conferenceDataVersion: 1,
     sendUpdates: "all",
     requestBody: {
+      id: eventId,
       summary: i.summary,
       description: i.description,
       start: { dateTime: i.slot.start },
@@ -164,9 +213,14 @@ export async function createInterviewEvent(i: {
         createRequest: { requestId: i.requestId, conferenceSolutionKey: { type: "hangoutsMeet" } },
       },
     },
-  });
-  const ev = res.data;
-  const meetUrl =
-    ev.hangoutLink ?? ev.conferenceData?.entryPoints?.find((e) => e.entryPointType === "video")?.uri ?? null;
-  return { eventId: ev.id ?? `unknown_${i.requestId}`, meetUrl };
+  };
+  try {
+    const res = await cal.events.insert(insert);
+    return toEventResult(res.data, eventId);
+  } catch (err) {
+    // 409: a concurrent attempt created it between the lookup and the insert.
+    const created = googleStatus(err) === 409 ? await findEvent(cal, eventId) : null;
+    if (created) return toEventResult(created, eventId);
+    throw err;
+  }
 }

@@ -76,7 +76,7 @@ The project is linked as `recruiting-swarm`. The `vercel-build` script runs `pri
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | yes | Clerk app "Recruiting Swarm" |
 | `BLOB_STORE_ID` (or `BLOB_READ_WRITE_TOKEN`) | yes | Set when the Blob store `recruiting-swarm-resumes` is connected; auth is OIDC on Vercel. Locally, without either, resumes go to `.uploads/` |
 | `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` | for real parsing/scoring | fixture behaviour without them |
-| `SENDGRID_API_KEY`, `SENDGRID_FROM`, `SENDGRID_WEBHOOK_PUBLIC_KEY` | for real email | emails are stored and logged without them |
+| `SENDGRID_API_KEY`, `SENDGRID_FROM`, `SENDGRID_WEBHOOK_PUBLIC_KEY` | key and sender for real email; webhook key for delivery tracking | without the key and a verified sender, approved applications fail with "Email is not set up". `FIXTURE_MODE=1` logs emails instead |
 | `APP_URL` | no | defaults to the Vercel production / preview URL |
 
 Google Calendar needs custom Google OAuth credentials on the Clerk Google connection, with the `calendar.events` and `calendar.freebusy` scopes. Clerk's shared development credentials cannot return Google tokens, so without custom credentials an approved application fails before the invite is sent. Recruiters who linked Google before the switch must connect it again. Set `FIXTURE_MODE=1` to demo scheduling without Google (this also turns Anthropic, Voyage and SendGrid into fixtures).

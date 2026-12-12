@@ -10,8 +10,8 @@
 import { FatalError, createHook, sleep } from "workflow";
 import { Prisma, type EmailKind } from "@prisma/client";
 import { loadResume } from "@/lib/blob";
-import { CalendarNotConnectedError, createInterviewEvent, findOpenSlots } from "@/lib/calendar";
-import { appUrl } from "@/lib/env";
+import { CalendarNotConnectedError, SlotTakenError, createInterviewEvent, findOpenSlots } from "@/lib/calendar";
+import { appUrl, isEmailSetupMissing } from "@/lib/env";
 import { embed } from "@/lib/voyage";
 import { jobToEmbeddingText, profileToEmbeddingText } from "@/lib/embedding-text";
 import { extractProfile } from "@/lib/extract";
@@ -68,9 +68,9 @@ async function loadSettings(recruiterId: string) {
 
 const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Calendar setup problems need a person, so fail the step at once instead of retrying. */
-const failIfNotConnected = (e: unknown): never => {
-  throw e instanceof CalendarNotConnectedError ? new FatalError(e.message) : e;
+/** Calendar setup problems and taken slots need a person, so fail the step at once instead of retrying. */
+const failIfNotRetryable = (e: unknown): never => {
+  throw e instanceof CalendarNotConnectedError || e instanceof SlotTakenError ? new FatalError(e.message) : e;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -243,7 +243,7 @@ async function createOffer(applicationId: string): Promise<Offer> {
     durationMin: settings.interviewMinutes,
     workingHours: { timezone: settings.timezone, startHour: settings.workdayStartHour, endHour: settings.workdayEndHour },
     count: 3,
-  }).catch(failIfNotConnected);
+  }).catch(failIfNotRetryable);
   if (slots.length === 0) throw new FatalError("No open calendar slots in the next 7 days");
   const interview = await prisma.interview.upsert({
     where: { applicationId },
@@ -272,8 +272,10 @@ async function sendInvite(applicationId: string): Promise<void> {
     });
   }
   const result = await sendOutreachEmail(email.id);
-  const after = await prisma.outreachEmail.findUnique({ where: { id: email.id } });
-  if (after?.status === "FAILED") throw new Error("Invite email failed to send");
+  if (result.status === "FAILED") {
+    const reason = `Invite email was not sent: ${result.error ?? "unknown error"}`;
+    throw isEmailSetupMissing() ? new FatalError(reason) : new Error(reason);
+  }
   await prisma.application.update({ where: { id: app.id }, data: { stage: "INVITED", invitedAt: new Date() } });
   logEvent(SCOPE, "invited", { applicationId, skipped: result.skipped });
 }
@@ -335,7 +337,7 @@ async function bookInterview(applicationId: string, slot: Slot): Promise<{ start
     attendeeEmail: app.candidate.email,
     attendeeName: app.candidate.name,
     requestId: iv.id,
-  }).catch(failIfNotConnected);
+  }).catch(failIfNotRetryable);
   await prisma.$transaction([
     prisma.interview.update({
       where: { id: iv.id },

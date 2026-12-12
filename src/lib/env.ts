@@ -13,6 +13,8 @@ export const isClerkConfigured = () =>
 export const isAnthropicConfigured = () => !isFixtureMode() && has("ANTHROPIC_API_KEY");
 export const isVoyageConfigured = () => !isFixtureMode() && has("VOYAGE_API_KEY");
 export const isSendgridConfigured = () => !isFixtureMode() && has("SENDGRID_API_KEY", "SENDGRID_FROM");
+/** Live mode without SendGrid: nothing can reach a candidate, so sends must fail visibly. */
+export const isEmailSetupMissing = () => !isFixtureMode() && !isSendgridConfigured();
 export const isSendgridWebhookConfigured = () => has("SENDGRID_WEBHOOK_PUBLIC_KEY");
 /**
  * Blob auth: a read-write token, or (stores connected to the project on Vercel) OIDC, where the SDK

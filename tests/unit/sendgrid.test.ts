@@ -36,10 +36,12 @@ function live() {
 }
 
 describe("sendEmail", () => {
-  it("returns LOGGED when unconfigured, without calling SendGrid", async () => {
-    delete process.env.SENDGRID_API_KEY;
+  it.each(["SENDGRID_API_KEY", "SENDGRID_FROM"])("returns FAILED with the reason when %s is missing", async (key) => {
+    live();
+    delete process.env[key];
     const r = await sendEmail({ to: "a@b.c", subject: "Hi", html: "<p>x</p>" });
-    expect(r).toEqual({ status: "LOGGED", messageId: null });
+    expect(r.status).toBe("FAILED");
+    expect(r.error).toMatch(/Email is not set up/);
     expect(send).not.toHaveBeenCalled();
     expect(setApiKey).not.toHaveBeenCalled();
   });
@@ -74,6 +76,14 @@ describe("sendEmail", () => {
     expect(r.messageId).toBeNull();
     expect(r.error).toContain("403");
   });
+
+  it("includes SendGrid's own explanation in the error", async () => {
+    live();
+    const body = { errors: [{ message: "The from address does not match a verified Sender Identity" }] };
+    send.mockRejectedValue(Object.assign(new Error("Forbidden"), { response: { body } }));
+    const r = await sendEmail({ to: "a@b.c", subject: "Hi", html: "x" });
+    expect(r.error).toBe("Forbidden: The from address does not match a verified Sender Identity");
+  });
 });
 
 describe("sendOutreachEmail", () => {
@@ -97,7 +107,7 @@ describe("sendOutreachEmail", () => {
   it("marks FAILED when the candidate has no email", async () => {
     findUnique.mockResolvedValue(row({ application: { candidate: { email: null } } }));
     const r = await sendOutreachEmail("e1");
-    expect(r).toEqual({ status: "FAILED", skipped: false });
+    expect(r).toEqual({ status: "FAILED", skipped: false, error: "Candidate has no email address" });
     expect(update).toHaveBeenCalledWith({ where: { id: "e1" }, data: { status: "FAILED" } });
   });
 
@@ -114,12 +124,13 @@ describe("sendOutreachEmail", () => {
     expect(data.sentAt).toBeInstanceOf(Date);
   });
 
-  it("records LOGGED when unconfigured", async () => {
+  it("records FAILED, not sent, when SendGrid is not set up", async () => {
+    live();
     delete process.env.SENDGRID_API_KEY;
     findUnique.mockResolvedValue(row());
     const r = await sendOutreachEmail("e1");
-    expect(r.status).toBe("LOGGED");
-    expect(update.mock.calls[0][0].data.status).toBe("LOGGED");
+    expect(r.error).toMatch(/Email is not set up/);
+    expect(update.mock.calls[0][0].data).toMatchObject({ status: "FAILED", sentAt: null });
   });
 
   it("records FAILED without sentAt when sending fails", async () => {
@@ -127,7 +138,7 @@ describe("sendOutreachEmail", () => {
     send.mockRejectedValue(new Error("nope"));
     findUnique.mockResolvedValue(row());
     const r = await sendOutreachEmail("e1");
-    expect(r).toEqual({ status: "FAILED", skipped: false });
+    expect(r).toEqual({ status: "FAILED", skipped: false, error: "nope" });
     expect(update.mock.calls[0][0].data.sentAt).toBeNull();
   });
 });
