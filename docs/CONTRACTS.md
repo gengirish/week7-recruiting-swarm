@@ -58,22 +58,31 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 
 `src/lib/voyage.ts`
 - `export const EMBEDDING_DIM = 1024`
+- `export const VOYAGE_MODEL = "voyage-3.5"`, `export const OFFLINE_EMBEDDING_MODEL = "offline-hash-v1"`
+- `export function currentEmbeddingModel(): string` returns the model `embed()` would use right now.
 - `export async function embed(texts: string[], inputType: "document" | "query"): Promise<number[][]>`
   - **Real mode:** `fetch` POST to `https://api.voyageai.com/v1/embeddings` with `{ model: "voyage-3.5", input, input_type, output_dimension: 1024 }`.
   - **Fixture/unconfigured mode:** a deterministic hashed bag-of-words vector (1024 dims, L2-normalised, with lowercased word and skill tokens hashed into buckets). Similar texts then get a higher cosine, and offline ranking stays meaningful.
 
 `src/lib/vector.ts` (raw SQL only, via `prisma.$executeRaw` / `$queryRaw`, with the vector cast as `${literal}::vector`)
-- `export async function setEmbedding(table: "Job" | "Candidate", id: string, vec: number[]): Promise<void>`
+- `export async function setEmbedding(table: "Job" | "Candidate", id: string, vec: number[], model: string): Promise<void>` writes the vector and `embeddingModel` together.
+- `export async function embeddingModelOf(table: "Job" | "Candidate", id: string): Promise<string | null>` returns null when there is no embedding or its model is unknown (rows from before migration 0003). The pipeline re-embeds a job whose model is not the current one.
 - `export async function hasEmbedding(table: "Job" | "Candidate", id: string): Promise<boolean>`
-- `export async function cosineFit(applicationId: string): Promise<number | null>` returns `1 - (c.embedding <=> j.embedding)`, or null if either side is missing.
+- `export async function cosineFit(applicationId: string): Promise<{ cosine: number; model: string } | null>` returns `1 - (c.embedding <=> j.embedding)`, or null if either side is missing or the two sides come from different or unknown models.
 - `export async function rankCandidates(jobId: string, limit = 50): Promise<{ candidateId: string; cosine: number }[]>`
 - `export function toVectorLiteral(vec: number[]): string` returns `"[0.1,0.2,...]"` and validates the length and finiteness.
 
 `src/lib/scoring.ts` (pure)
-- `export function computeScore(i: { cosine: number; candidateSkills: string[]; requiredSkills: string[]; yearsExperience: number | null; minYears: number }): ScoreBreakdown`
+- `export function computeScore(i: { cosine: number; candidateSkills: string[]; requiredSkills: string[]; yearsExperience: number | null; minYears: number; skillEvidence?: SkillEvidence[]; embeddingModel?: string | null }): ScoreBreakdown`
+- `export function matchSkills(candidateSkills: string[], requiredSkills: string[]): { matched: string[]; missing: string[] }`
   - `semanticScore = clamp((cosine - 0.2) / 0.7, 0, 1) * 100`. This rescale maps the typical embedding cosine range (0.2–0.9) onto 0–100. Document it.
-  - `skillCoverage` = the share of required skills matched after `normalizeSkill` on both sides, case-insensitive. A job with no required skills gets 100.
+  - `skillCoverage` = the share of required skills matched after `normalizeSkill` on both sides, case-insensitive. A job with no required skills gets 100. Skills in `skillEvidence` count as matched in full.
   - `fitScore = round1(0.7*semanticScore + 0.3*skillCoverage)`.
+
+`src/lib/skill-judge.ts`
+- `export async function judgeSkills(i: { profile: CandidateProfile; missingSkills: string[] }): Promise<SkillEvidence[]>`
+  - Claude looks for required skills that name matching missed. Code drops any answer whose quote is not in the profile text that was sent. Contact details are not sent.
+  - Best-effort: returns `[]` without Claude or on any failure, and never throws.
 
 `src/lib/outreach.ts`
 - `export async function draftOutreach(i: { profile: CandidateProfile; job: { title: string; description: string }; score: ScoreBreakdown }): Promise<DraftEmail & { source: DraftSource }>`

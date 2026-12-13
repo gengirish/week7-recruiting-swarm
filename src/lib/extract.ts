@@ -75,12 +75,40 @@ const ALIASES: Record<string, string> = {
   kafka: "Kafka",
   llm: "LLMs",
   llms: "LLMs",
+  spark: "Spark",
+  pyspark: "PySpark",
+  airflow: "Airflow",
+  flink: "Flink",
+  hadoop: "Hadoop",
+  hive: "Hive",
+  cassandra: "Cassandra",
+  beam: "Beam",
+  dbt: "dbt",
+  snowflake: "Snowflake",
+  java: "Java",
+  angular: "Angular",
+  django: "Django",
+  flask: "Flask",
+  "spring boot": "Spring Boot",
+  ruby: "Ruby",
+  php: "PHP",
 };
+
+/**
+ * "Apache Spark" -> "Spark", "React 18" -> "React", "Python 3.11" -> "Python". Only a leading "Apache " and a
+ * trailing whitespace-separated version are removed, and only when what is left is a known alias. Anything else
+ * ("SOC 2", "ISO 27001", "Route 53", "Apache") stays as written, because "ISO 27001" must never match "ISO 9001".
+ */
+function aliasWithoutNoise(t: string): string | undefined {
+  const lower = t.toLowerCase();
+  const base = lower.replace(/^apache\s+(?=\S)/, "").replace(/\s+v?\d+(\.\d+)*\+?$/, "");
+  return base === lower ? undefined : ALIASES[base];
+}
 
 export function normalizeSkill(s: string): string {
   const t = s.trim().replace(/\s+/g, " ");
   if (!t) return "";
-  const known = ALIASES[t.toLowerCase()];
+  const known = ALIASES[t.toLowerCase()] ?? aliasWithoutNoise(t);
   if (known) return known;
   return t
     .split(" ")

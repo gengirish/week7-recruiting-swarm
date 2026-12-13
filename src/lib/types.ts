@@ -30,6 +30,10 @@ export const CandidateProfileSchema = z.object({
 });
 export type CandidateProfile = z.infer<typeof CandidateProfileSchema>;
 
+/** A required skill Claude matched because the profile shows it under another name, with the quote that shows it. */
+export const SkillEvidenceSchema = z.object({ skill: z.string(), evidence: z.string() });
+export type SkillEvidence = z.infer<typeof SkillEvidenceSchema>;
+
 /** Stored in Application.skillMatch so the dashboard can explain the score. */
 export const ScoreBreakdownSchema = z.object({
   cosine: z.number().describe("raw cosine similarity, -1..1"),
@@ -37,8 +41,10 @@ export const ScoreBreakdownSchema = z.object({
   skillCoverage: z.number().describe("0..100, share of required skills matched"),
   matchedSkills: z.array(z.string()),
   missingSkills: z.array(z.string()),
+  skillEvidence: z.array(SkillEvidenceSchema).default([]).describe("the subset of matchedSkills that Claude matched"),
   meetsMinYears: z.boolean(),
   fitScore: z.number().describe("0.7*semanticScore + 0.3*skillCoverage, rounded to 1dp"),
+  embeddingModel: z.string().nullable().default(null).describe("model behind the cosine; null on scores older than this field"),
 });
 export type ScoreBreakdown = z.infer<typeof ScoreBreakdownSchema>;
 

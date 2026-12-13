@@ -1,6 +1,10 @@
 import { isVoyageConfigured } from "@/lib/env";
 
 export const EMBEDDING_DIM = 1024;
+/** Model id sent to Voyage; also what gets stored beside each vector it produces. */
+export const VOYAGE_MODEL = "voyage-3.5";
+/** Tag for the hashed bag-of-words fallback. Bump the suffix if hashEmbed changes. */
+export const OFFLINE_EMBEDDING_MODEL = "offline-hash-v1";
 const BATCH = 128;
 const ENDPOINT = "https://api.voyageai.com/v1/embeddings";
 
@@ -40,6 +44,11 @@ export function hashEmbed(text: string): number[] {
   return vec.map((v) => v / norm);
 }
 
+/** The model embed() would use right now. Vectors from different models must never be compared. */
+export function currentEmbeddingModel(): string {
+  return isVoyageConfigured() ? VOYAGE_MODEL : OFFLINE_EMBEDDING_MODEL;
+}
+
 export async function embed(texts: string[], inputType: "document" | "query"): Promise<number[][]> {
   if (texts.length === 0) return [];
   if (!isVoyageConfigured()) return texts.map(hashEmbed);
@@ -54,7 +63,7 @@ export async function embed(texts: string[], inputType: "document" | "query"): P
         authorization: `Bearer ${process.env.VOYAGE_API_KEY}`,
       },
       body: JSON.stringify({
-        model: "voyage-3.5",
+        model: VOYAGE_MODEL,
         input,
         input_type: inputType,
         output_dimension: EMBEDDING_DIM,

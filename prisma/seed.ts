@@ -7,7 +7,7 @@ import { join, resolve } from "path";
 import { PrismaClient } from "@prisma/client";
 import { E2E_RECRUITER_ID } from "../src/lib/env";
 import { jobToEmbeddingText } from "../src/lib/embedding-text";
-import { embed } from "../src/lib/voyage";
+import { currentEmbeddingModel, embed } from "../src/lib/voyage";
 import { setEmbedding } from "../src/lib/vector";
 
 type JobFixture = {
@@ -38,14 +38,16 @@ async function main() {
       await prisma.job.upsert({ where: { id: j.id }, create: { id: j.id, ...data }, update: data });
 
       let embedded = false;
+      let model = "";
       try {
+        model = currentEmbeddingModel(); // read next to embed() so the stored tag matches the call
         const [vec] = await embed([jobToEmbeddingText(j)], "document");
-        await setEmbedding("Job", j.id, vec);
+        await setEmbedding("Job", j.id, vec, model);
         embedded = true;
       } catch (err) {
         console.warn(`[seed] embedding failed for ${j.id}:`, err instanceof Error ? err.message : err);
       }
-      summary.push(`${j.id} "${j.title}" (embedding: ${embedded ? "ok" : "skipped"})`);
+      summary.push(`${j.id} "${j.title}" (embedding: ${embedded ? `ok, model ${model}` : "skipped"})`);
     }
   } finally {
     await prisma.$disconnect();

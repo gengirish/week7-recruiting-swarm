@@ -12,15 +12,16 @@ import { Prisma, type EmailKind } from "@prisma/client";
 import { loadResume } from "@/lib/blob";
 import { CalendarNotConnectedError, SlotTakenError, createInterviewEvent, findOpenSlots } from "@/lib/calendar";
 import { appUrl, isEmailSetupMissing } from "@/lib/env";
-import { embed } from "@/lib/voyage";
+import { currentEmbeddingModel, embed } from "@/lib/voyage";
 import { jobToEmbeddingText, profileToEmbeddingText } from "@/lib/embedding-text";
 import { extractProfile } from "@/lib/extract";
 import { logError, logEvent } from "@/lib/log";
 import { composeFollowupEmail, composeInviteHtml, composeReminderEmail, draftOutreach } from "@/lib/outreach";
 import { createParseTrace } from "@/lib/parse-trace";
 import { prisma } from "@/lib/prisma";
-import { computeScore } from "@/lib/scoring";
+import { computeScore, matchSkills } from "@/lib/scoring";
 import { sendOutreachEmail } from "@/lib/sendgrid";
+import { judgeSkills } from "@/lib/skill-judge";
 import {
   BOOKING_WAIT_MS,
   getSleepOverrideMs,
@@ -37,7 +38,7 @@ import {
   type CandidateProfile,
   type Slot,
 } from "@/lib/types";
-import { cosineFit, hasEmbedding, setEmbedding } from "@/lib/vector";
+import { cosineFit, embeddingModelOf, setEmbedding } from "@/lib/vector";
 import { isDone, shouldRunStep, shouldSendFollowup, shouldSendReminder } from "@/workflows/guards";
 import { z } from "zod";
 
@@ -127,15 +128,16 @@ async function parseResume(applicationId: string): Promise<void> {
   logEvent(SCOPE, "parsed", { applicationId });
 }
 
-/** Step 2. Embed the candidate (and the job if it has no embedding yet). */
+/** Step 2. Embed the candidate, and the job if it has no embedding from the current model. */
 async function embedCandidate(applicationId: string): Promise<void> {
   "use step";
   const app = await loadApp(applicationId);
   if (!shouldRunStep(app.stage, "SCORED")) return;
   const profile = profileFromRow(app.candidate);
   const texts = [profileToEmbeddingText(profile)];
-  const jobMissing = !(await hasEmbedding("Job", app.jobId));
-  if (jobMissing) {
+  const model = currentEmbeddingModel();
+  const jobStale = (await embeddingModelOf("Job", app.jobId)) !== model;
+  if (jobStale) {
     texts.push(
       jobToEmbeddingText({
         title: app.job.title,
@@ -146,9 +148,9 @@ async function embedCandidate(applicationId: string): Promise<void> {
     );
   }
   const vecs = await embed(texts, "document");
-  await setEmbedding("Candidate", app.candidateId, vecs[0]);
-  if (jobMissing && vecs[1]) await setEmbedding("Job", app.jobId, vecs[1]);
-  logEvent(SCOPE, "embedded", { applicationId, jobEmbedded: jobMissing });
+  await setEmbedding("Candidate", app.candidateId, vecs[0], model);
+  if (jobStale && vecs[1]) await setEmbedding("Job", app.jobId, vecs[1], model);
+  logEvent(SCOPE, "embedded", { applicationId, model, jobEmbedded: jobStale });
 }
 
 /** Step 3. cosine + skill overlap -> fitScore. */
@@ -156,10 +158,14 @@ async function scoreFit(applicationId: string): Promise<void> {
   "use step";
   const app = await loadApp(applicationId);
   if (!shouldRunStep(app.stage, "SCORED")) return;
-  const cosine = await cosineFit(applicationId);
-  if (cosine == null) throw new Error("Missing candidate or job embedding; cannot score");
+  const fit = await cosineFit(applicationId);
+  if (!fit) throw new Error("Candidate and job have no embeddings from the same model; cannot score");
+  const { missing } = matchSkills(app.candidate.skills, app.job.requiredSkills);
+  const skillEvidence = await judgeSkills({ profile: profileFromRow(app.candidate), missingSkills: missing });
   const breakdown = computeScore({
-    cosine,
+    cosine: fit.cosine,
+    embeddingModel: fit.model,
+    skillEvidence,
     candidateSkills: app.candidate.skills,
     requiredSkills: app.job.requiredSkills,
     yearsExperience: app.candidate.yearsExperience,
@@ -174,7 +180,7 @@ async function scoreFit(applicationId: string): Promise<void> {
       scoredAt: new Date(),
     },
   });
-  logEvent(SCOPE, "scored", { applicationId, fitScore: breakdown.fitScore });
+  logEvent(SCOPE, "scored", { applicationId, fitScore: breakdown.fitScore, skillsByEvidence: breakdown.skillEvidence.length });
 }
 
 /** Step 4. Claude drafts the invite email. */

@@ -6,7 +6,7 @@ import { logError } from "@/lib/log";
 import { prisma } from "@/lib/prisma";
 import { listJobSummaries } from "@/lib/serializers";
 import { setEmbedding } from "@/lib/vector";
-import { embed } from "@/lib/voyage";
+import { currentEmbeddingModel, embed } from "@/lib/voyage";
 
 export const runtime = "nodejs";
 
@@ -33,8 +33,9 @@ export const POST = withErrors(async (req: Request) => {
 
   const job = await prisma.job.create({ data: { ...body.data, recruiterId } });
   try {
+    const model = currentEmbeddingModel(); // read next to embed() so the stored tag matches the call
     const [vec] = await embed([jobToEmbeddingText(body.data)], "document");
-    await setEmbedding("Job", job.id, vec);
+    await setEmbedding("Job", job.id, vec, model);
   } catch (err) {
     logError("jobs", "embed_failed", err, { jobId: job.id }); // best-effort: the pipeline embeds it later
   }

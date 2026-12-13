@@ -60,6 +60,7 @@ model Job {
   requiredSkills String[]
   minYears       Int                          @default(0)
   embedding      Unsupported("vector(1024)")?
+  embeddingModel String? // what produced `embedding`; null = unknown, so it is re-embedded before scoring
   status         JobStatus                    @default(OPEN)
   createdAt      DateTime                     @default(now())
   updatedAt      DateTime                     @updatedAt
@@ -81,6 +82,7 @@ model Candidate {
   summary         String?
   resumeBlobUrl   String
   embedding       Unsupported("vector(1024)")?
+  embeddingModel  String? // what produced `embedding`; null = unknown, so it is re-embedded before scoring
   parseSource     String                       @default("claude")
   rawExtraction   Json?
   parseTrace      Json? // ParseTrace: what happened while parsing, incl. Claude's reasoning summary
