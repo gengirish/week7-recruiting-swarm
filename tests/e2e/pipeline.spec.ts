@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { resolve } from "path";
+import { setBillingState } from "./billing-state";
 
 const JOB_ID = "seed_job_fullstack";
 const JOB_URL = `/dashboard/jobs/${JOB_ID}`;
@@ -23,6 +24,9 @@ async function upload(page: Page, ...stems: string[]) {
 }
 
 test.describe.serial("recruiting pipeline", () => {
+  // Earlier runs use up the Free quota, so start each one from a fresh account.
+  test.beforeAll(() => setBillingState("free-new"));
+
   test("upload, rank, approve, book", async ({ page, request }) => {
     await page.goto(JOB_URL);
     await expect(page.getByTestId("upload-input")).toBeAttached();

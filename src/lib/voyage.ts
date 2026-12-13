@@ -1,4 +1,5 @@
 import { isVoyageConfigured } from "@/lib/env";
+import { recordFixtureUsage, recordUsage, type UsageContext } from "@/lib/usage";
 
 export const EMBEDDING_DIM = 1024;
 /** Model id sent to Voyage; also what gets stored beside each vector it produces. */
@@ -49,9 +50,12 @@ export function currentEmbeddingModel(): string {
   return isVoyageConfigured() ? VOYAGE_MODEL : OFFLINE_EMBEDDING_MODEL;
 }
 
-export async function embed(texts: string[], inputType: "document" | "query"): Promise<number[][]> {
+export async function embed(texts: string[], inputType: "document" | "query", usage?: UsageContext): Promise<number[][]> {
   if (texts.length === 0) return [];
-  if (!isVoyageConfigured()) return texts.map(hashEmbed);
+  if (!isVoyageConfigured()) {
+    await recordFixtureUsage(usage, "EMBED");
+    return texts.map(hashEmbed);
+  }
 
   const out: number[][] = [];
   for (let i = 0; i < texts.length; i += BATCH) {
@@ -72,7 +76,17 @@ export async function embed(texts: string[], inputType: "document" | "query"): P
     if (!res.ok) {
       throw new Error(`Voyage embeddings failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
     }
-    const json = (await res.json()) as { data: { embedding: number[]; index: number }[] };
+    const json = (await res.json()) as { data: { embedding: number[]; index: number }[]; usage?: { total_tokens?: number } };
+    // Charged as soon as the response is in, before it is checked. Voyage reports one total, kept as input.
+    if (usage) {
+      await recordUsage(usage, {
+        operation: "EMBED",
+        model: VOYAGE_MODEL,
+        inputTokens: json.usage?.total_tokens ?? 0,
+        outputTokens: 0,
+        requestId: crypto.randomUUID(),
+      });
+    }
     const sorted = [...json.data].sort((a, b) => a.index - b.index);
     if (sorted.length !== input.length) throw new Error("Voyage returned wrong number of embeddings");
     for (const d of sorted) out.push(d.embedding);

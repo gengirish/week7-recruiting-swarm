@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
+import { BillingBanner } from "@/components/BillingBanner";
 
 const bypass = process.env.NEXT_PUBLIC_E2E_BYPASS === "1" || !process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
@@ -21,10 +22,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <Link href="/dashboard/settings" className={linkClass}>
               Settings
             </Link>
+            <Link href="/dashboard/billing" className={linkClass}>
+              Billing
+            </Link>
           </div>
           {!bypass && <UserButton />}
         </nav>
       </header>
+      <BillingBanner />
       <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
     </div>
   );

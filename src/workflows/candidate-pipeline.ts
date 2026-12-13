@@ -22,6 +22,7 @@ import { prisma } from "@/lib/prisma";
 import { computeScore, matchSkills } from "@/lib/scoring";
 import { sendOutreachEmail } from "@/lib/sendgrid";
 import { judgeSkills } from "@/lib/skill-judge";
+import { releaseApplicationReservation } from "@/lib/usage";
 import {
   BOOKING_WAIT_MS,
   getSleepOverrideMs,
@@ -94,7 +95,11 @@ async function parseResume(applicationId: string): Promise<void> {
   try {
     const bytes = await loadResume(app.candidate.resumeBlobUrl);
     trace.add({ lane: "pipeline", title: "Loaded the PDF", summary: `${Math.max(1, Math.round(bytes.length / 1024))} KB` });
-    profile = await extractProfile(bytes, { filenameHint: app.candidate.name, trace });
+    profile = await extractProfile(bytes, {
+      filenameHint: app.candidate.name,
+      trace,
+      usage: { recruiterId: app.job.recruiterId, applicationId },
+    });
   } catch (err) {
     // Keep the trace of a failed parse: that is when the recruiter most needs to see what happened.
     trace.add({ lane: "pipeline", title: "Parsing stopped", summary: "No profile saved", status: "error", text: errMessage(err) });
@@ -147,7 +152,7 @@ async function embedCandidate(applicationId: string): Promise<void> {
       }),
     );
   }
-  const vecs = await embed(texts, "document");
+  const vecs = await embed(texts, "document", { recruiterId: app.job.recruiterId, applicationId });
   await setEmbedding("Candidate", app.candidateId, vecs[0], model);
   if (jobStale && vecs[1]) await setEmbedding("Job", app.jobId, vecs[1], model);
   logEvent(SCOPE, "embedded", { applicationId, model, jobEmbedded: jobStale });
@@ -161,7 +166,11 @@ async function scoreFit(applicationId: string): Promise<void> {
   const fit = await cosineFit(applicationId);
   if (!fit) throw new Error("Candidate and job have no embeddings from the same model; cannot score");
   const { missing } = matchSkills(app.candidate.skills, app.job.requiredSkills);
-  const skillEvidence = await judgeSkills({ profile: profileFromRow(app.candidate), missingSkills: missing });
+  const skillEvidence = await judgeSkills({
+    profile: profileFromRow(app.candidate),
+    missingSkills: missing,
+    usage: { recruiterId: app.job.recruiterId, applicationId },
+  });
   const breakdown = computeScore({
     cosine: fit.cosine,
     embeddingModel: fit.model,
@@ -187,13 +196,17 @@ async function scoreFit(applicationId: string): Promise<void> {
 async function draftOutreachStep(applicationId: string): Promise<void> {
   "use step";
   const app = await loadApp(applicationId);
-  if (!shouldRunStep(app.stage, "DRAFTED")) return;
+  if (!shouldRunStep(app.stage, "DRAFTED")) {
+    await releaseApplicationReservation(applicationId); // a replayed run: give back anything still held
+    return;
+  }
   const profile = profileFromRow(app.candidate);
   const score = ScoreBreakdownSchema.parse(app.skillMatch);
   const draft = await draftOutreach({
     profile,
     job: { title: app.job.title, description: app.job.description },
     score,
+    usage: { recruiterId: app.job.recruiterId, applicationId },
   });
   await prisma.$transaction([
     prisma.outreachEmail.upsert({
@@ -203,6 +216,8 @@ async function draftOutreachStep(applicationId: string): Promise<void> {
     }),
     prisma.application.update({ where: { id: app.id }, data: { stage: "DRAFTED", draftedAt: new Date() } }),
   ]);
+  // The AI work is done: whatever is left of the admission reservation goes back to the quota.
+  await releaseApplicationReservation(applicationId);
   logEvent(SCOPE, "drafted", { applicationId, draftedBy: draft.source });
 }
 
@@ -389,7 +404,9 @@ async function sendReminder(applicationId: string, kind: "REMINDER_24H" | "REMIN
 async function markFailed(applicationId: string, reason: string): Promise<void> {
   "use step";
   const app = await prisma.application.findUnique({ where: { id: applicationId } });
-  if (!app || isDone(app.stage)) return;
+  if (!app) return;
+  await releaseApplicationReservation(applicationId); // also when already done: nothing will use it now
+  if (isDone(app.stage)) return;
   await prisma.application.update({ where: { id: applicationId }, data: { stage: "FAILED", failureReason: reason.slice(0, 500) } });
   logError(SCOPE, "failed", reason, { applicationId });
 }

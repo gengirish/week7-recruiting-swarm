@@ -4,6 +4,7 @@ import { CLAUDE_MODEL, getAnthropic } from "@/lib/anthropic";
 import { normalizeSkill } from "@/lib/extract";
 import { logError } from "@/lib/log";
 import type { CandidateProfile, SkillEvidence } from "@/lib/types";
+import { recordAnthropicUsage, recordFixtureUsage, type UsageContext } from "@/lib/usage";
 
 const TOOL_NAME = "record_skill_evidence";
 
@@ -38,9 +39,17 @@ function containsWords(text: string, quote: string): boolean {
  * Asks Claude which still-missing required skills the profile clearly demonstrates, with a quote for each.
  * Best-effort: any failure returns [] so scoring never depends on it. The reply is checked, not trusted.
  */
-export async function judgeSkills(i: { profile: CandidateProfile; missingSkills: string[] }): Promise<SkillEvidence[]> {
+export async function judgeSkills(i: {
+  profile: CandidateProfile;
+  missingSkills: string[];
+  usage?: UsageContext;
+}): Promise<SkillEvidence[]> {
   const client = getAnthropic();
-  if (!client || i.missingSkills.length === 0) return [];
+  if (i.missingSkills.length === 0) return [];
+  if (!client) {
+    await recordFixtureUsage(i.usage, "SKILL_JUDGE");
+    return [];
+  }
 
   // Skills only: no name, email, phone or location. The summary is left out because Claude wrote it, so it is not evidence.
   const sent = {
@@ -86,6 +95,7 @@ export async function judgeSkills(i: { profile: CandidateProfile; missingSkills:
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content: JSON.stringify({ missingSkills: i.missingSkills, profile: sent }) }],
     });
+    await recordAnthropicUsage(i.usage, "SKILL_JUDGE", res);
     const block = res.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === TOOL_NAME);
     const parsed = OutputSchema.safeParse(block?.input);
     if (!parsed.success) {

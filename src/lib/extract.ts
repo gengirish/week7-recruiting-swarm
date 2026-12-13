@@ -6,6 +6,7 @@ import { CLAUDE_MODEL, getAnthropic } from "@/lib/anthropic";
 import { logEvent } from "@/lib/log";
 import type { ParseTraceRecorder } from "@/lib/parse-trace";
 import { CandidateProfileSchema, type CandidateProfile } from "@/lib/types";
+import { recordAnthropicUsage, recordFixtureUsage, type UsageContext } from "@/lib/usage";
 
 export class ExtractionError extends Error {
   constructor(
@@ -287,12 +288,15 @@ function recordResponse(
 
 export async function extractProfile(
   pdf: Uint8Array,
-  opts?: { filenameHint?: string; trace?: ParseTraceRecorder },
+  opts?: { filenameHint?: string; trace?: ParseTraceRecorder; usage?: UsageContext },
 ): Promise<CandidateProfile> {
   const trace = opts?.trace;
   const client = getAnthropic();
   trace?.setSource(client ? "claude" : "fixture", client ? CLAUDE_MODEL : null);
-  if (!client) return fixtureProfile(opts?.filenameHint, trace);
+  if (!client) {
+    await recordFixtureUsage(opts?.usage, "PARSE");
+    return fixtureProfile(opts?.filenameHint, trace);
+  }
 
   const data = Buffer.from(pdf).toString("base64");
   const messages: Anthropic.MessageParam[] = [
@@ -336,6 +340,8 @@ export async function extractProfile(
       });
       throw err;
     });
+    // Charged before validation: a response that fails the schema still cost tokens.
+    await recordAnthropicUsage(opts?.usage, "PARSE", res);
     const block = res.content.find(
       (b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === TOOL_NAME,
     );

@@ -42,13 +42,38 @@ Every step re-reads its row and short-circuits when the application is already p
 | Email | SendGrid, with a signed event webhook for delivered / open tracking |
 | Calendar | Google Calendar through the recruiter's Clerk Google OAuth token |
 
+## Plans and billing
+
+| | Free | Pro |
+|---|---|---|
+| Price | ₹0 | 99,900 paise (₹999) a month |
+| Tokens per period | 100,000 (about 6 resumes) | 1,000,000 (about 60 resumes) |
+| Period | Calendar month, UTC | Razorpay billing cycle |
+
+- **Metering.** Every Claude and Voyage call writes a `UsageEvent` and adds to the recruiter's `UsagePeriod`.
+- **Enforcement.** An upload reserves 20,000 tokens per resume before anything is stored. If the batch does not fit, the API returns `402 QUOTA_EXCEEDED`. The reservation is one conditional `UPDATE`, so parallel uploads cannot pass the limit together. A resume that has started always finishes.
+- **Subscription state.** `POST /api/webhooks/razorpay` checks the signature, skips duplicates by event id, and ignores events older than the state it holds.
+- **Money** is stored as integer paise and turned into rupees only for display.
+- Free is not a Razorpay plan, because Razorpay rejects plans under 100 paise. No subscription means Free.
+
+Plans live in [src/lib/plans.ts](src/lib/plans.ts). The rules are in [docs/CONTRACTS.md](docs/CONTRACTS.md), section F.
+
+### Razorpay setup
+
+1. Put test-mode `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `.env.local`.
+2. Run `npm run razorpay:setup`. It finds or creates the Pro plan and prints `RAZORPAY_PLAN_ID_PRO`.
+3. In the Razorpay dashboard, add a webhook to `https://<your-app>/api/webhooks/razorpay`, select the `subscription.*` events the script lists, and save the secret as `RAZORPAY_WEBHOOK_SECRET`.
+4. Upgrade at `/dashboard/billing` with a [test card](https://razorpay.com/docs/payments/subscriptions/test/). On the subscription's page in the Razorpay dashboard, **Charge this now** simulates a renewal or a failed payment.
+
+Live mode has its own keys, plan and webhook secret.
+
 ## Local setup
 
 ```bash
 npm install
 cp .env.example .env.local        # then fill in, or pull: vercel env pull .env.local
 npm run db:deploy                 # applies migrations (pgvector + HNSW)
-npm run db:seed                   # 2 sample jobs for the E2E recruiter
+npm run db:seed                   # 2 sample jobs, plus billing test accounts on a local database
 npm run dev
 ```
 
@@ -57,14 +82,20 @@ Useful flags in `.env.local`:
 - `E2E_BYPASS_CLERK=1` and `NEXT_PUBLIC_E2E_BYPASS=1`: skip sign-in and use a fixed recruiter id.
 - `WORKFLOW_SLEEP_OVERRIDE=1m`: shorten every durable sleep to test follow-ups and reminders.
 
+The seed creates one account per billing state (`user_seed_free-new`, `-free-near-limit`, `-free-over-limit`, `-pro-active`, `-pro-pending`, `-pro-cancelled`, `-pro-halted`). To see a state in the UI, run `SEED_BILLING_SCENARIO=pro-pending npm run db:seed`, which applies it to `SEED_RECRUITER_ID` (default: the E2E recruiter). Hosted databases are skipped unless `SEED_BILLING=1`.
+
 Regenerate the synthetic resume PDFs with `npm run fixtures:pdf`. The people in `fixtures/` are fictional.
 
 ## Tests
 
 ```bash
 npm test               # Vitest unit tests (run from a C:/ path on Windows, not c:/)
-npm run test:e2e       # Playwright: upload → approve → book, and reject (needs DATABASE_URL)
+npm run db:test:up     # local Postgres with pgvector in Docker, migrated
+npm run test:db        # quota and webhook tests against it
+E2E_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5544/recruiting npm run test:e2e
 ```
+
+The E2E suite uploads, approves, books, rejects, hits the quota and upgrades through a signed webhook. It writes to its database, so it needs `E2E_DATABASE_URL` to be a local one. Seed that database first.
 
 ## Deploy (Vercel)
 
@@ -77,6 +108,8 @@ The project is linked as `recruiting-swarm`. The `vercel-build` script runs `pri
 | `BLOB_STORE_ID` (or `BLOB_READ_WRITE_TOKEN`) | yes | Set when the Blob store `recruiting-swarm-resumes` is connected; auth is OIDC on Vercel. Locally, without either, resumes go to `.uploads/` |
 | `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` | for real parsing/scoring | fixture behaviour without them |
 | `SENDGRID_API_KEY`, `SENDGRID_FROM`, `SENDGRID_WEBHOOK_PUBLIC_KEY` | key and sender for real email; webhook key for delivery tracking | without the key and a verified sender, approved applications fail with "Email is not set up". `FIXTURE_MODE=1` logs emails instead |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_PLAN_ID_PRO` | for upgrades | without them everyone is on Free and the billing page says payments are not set up |
+| `RAZORPAY_WEBHOOK_SECRET` | for upgrades | without it the webhook returns 503 |
 | `APP_URL` | no | defaults to the Vercel production / preview URL |
 
 Google Calendar needs custom Google OAuth credentials on the Clerk Google connection, with the `calendar.events` and `calendar.freebusy` scopes. Clerk's shared development credentials cannot return Google tokens, so without custom credentials an approved application fails before the invite is sent. Recruiters who linked Google before the switch must connect it again. Set `FIXTURE_MODE=1` to demo scheduling without Google (this also turns Anthropic, Voyage and SendGrid into fixtures).
