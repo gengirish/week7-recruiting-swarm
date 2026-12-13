@@ -16,6 +16,12 @@ export const isSendgridConfigured = () => !isFixtureMode() && has("SENDGRID_API_
 /** Live mode without SendGrid: nothing can reach a candidate, so sends must fail visibly. */
 export const isEmailSetupMissing = () => !isFixtureMode() && !isSendgridConfigured();
 export const isSendgridWebhookConfigured = () => has("SENDGRID_WEBHOOK_PUBLIC_KEY");
+/** Razorpay API calls (checkout, cancel, sync). Never in fixture mode: there is no canned payment. */
+export const isRazorpayConfigured = () =>
+  !isFixtureMode() && has("RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_PLAN_ID_PRO");
+/** The webhook only checks a signature, so it works in fixture mode too. */
+export const isRazorpayWebhookConfigured = () => has("RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_PLAN_ID_PRO");
+export const razorpayProPlanId = () => (process.env.RAZORPAY_PLAN_ID_PRO ?? "").trim();
 /**
  * Blob auth: a read-write token, or (stores connected to the project on Vercel) OIDC, where the SDK
  * pairs the function's OIDC token with BLOB_STORE_ID on its own.

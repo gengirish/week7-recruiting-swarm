@@ -30,6 +30,10 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
   | `CALENDAR_UNAVAILABLE` | 503 | The recruiter's calendar could not be read, so the slot was not confirmed |
   | `SLOT_NOT_OFFERED` | 400 | Slot is not one of the offered slots |
   | `LINK_EXPIRED` | 410 | Booking link expired or cancelled |
+  | `QUOTA_EXCEEDED` | 402 | The request needs more tokens than the plan has left. `details` is `QuotaErrorDetails` |
+  | `ALREADY_SUBSCRIBED` | 409 | Checkout while a live subscription exists |
+  | `NO_SUBSCRIPTION` | 404 | Cancel or verify without a matching subscription |
+  | `PAYMENT_PROVIDER_ERROR` | 502 | Razorpay rejected or failed a request |
   | `INVALID_SIGNATURE` | 401 | Webhook signature missing, stale or invalid |
   | `NOT_CONFIGURED` | 503 | Webhook key not configured |
   | `WORKFLOW_START_FAILED` | 500 | `start()` of the workflow run failed |
@@ -170,3 +174,39 @@ API routes. All except `/book` and `/api/book` and `/api/sendgrid` require `getR
 
 ## E. Fixtures, seed, E2E (owner: builder-fixtures)
 `fixtures/`, `scripts/make-fixture-pdfs.ts`, `prisma/seed.ts`, `playwright.config.ts`, `tests/e2e/**`.
+
+## F. Billing
+Billing is per recruiter (`recruiterId`). No `Subscription` row means Free. Every amount is integer paise, in fields ending in `Paise`; only `formatPaise()` turns one into rupees.
+
+`src/lib/plans.ts` (pure, client-safe): `PLANS`, `RESERVE_TOKENS_PER_RESUME`, `LIVE_STATUSES`, `TERMINAL_STATUSES`, `PRO_TOTAL_COUNT`, `formatPaise()`, `proUntil()`, `resolveEntitlement()`.
+
+### F1. Usage and quota: `src/lib/usage.ts`
+- `export type UsageContext = { recruiterId: string; applicationId?: string }`
+- `export async function getQuota(recruiterId: string, now?: Date): Promise<QuotaDTO & { periodId: string }>` loads the recruiter's subscriptions, calls `resolveEntitlement`, and upserts the `UsagePeriod` for that start date. Safe under concurrent first calls.
+- `export async function reserveTokens(recruiterId: string, tokens: number): Promise<{ ok: true; periodId: string } | { ok: false; quota: QuotaDTO }>` reserves with one conditional `UPDATE ... WHERE used + reserved + tokens <= limit`. Never read, compare, then write.
+- `export async function releasePeriodReservation(periodId: string, tokens: number): Promise<void>` gives back tokens that were never assigned to an application.
+- `export async function releaseApplicationReservation(applicationId: string): Promise<void>` returns what is left of the application's reservation. Idempotent: a second call does nothing.
+- `export async function recordUsage(ctx: UsageContext, u: { operation: UsageOperation; model: string; inputTokens: number; outputTokens: number; requestId: string }): Promise<void>` never throws.
+  - One transaction: insert the `UsageEvent` (duplicate `requestId` = no-op), draw down the application's reservation by up to the tokens used, add the tokens to `usedTokens`.
+  - Charged to the application's `usagePeriodId` when it has one, otherwise to the current period.
+- `export function anthropicTokens(usage): { inputTokens; outputTokens }` adds cache reads and writes to the input tokens.
+- `export function quotaExceeded(quota: QuotaDTO, needed: number): Response` is the shared 402 response.
+- `extractProfile`, `judgeSkills`, `draftOutreach` and `embed` take an optional `usage?: UsageContext` and record every provider response, including ones that fail validation, before validating them. `FIXTURE_MODE=1` records fixed token counts; a missing key without fixture mode records nothing.
+- **Enforcement** happens at admission only (upload, retry). A run that was admitted always finishes, so `usedTokens` may end slightly over the limit, and the next request is then refused.
+
+### F2. Razorpay: `src/lib/razorpay.ts`, `src/lib/billing.ts`
+- `src/lib/razorpay.ts`
+  - `export function getRazorpay(): Razorpay | null` is null when `!isRazorpayConfigured()`. `export function __setRazorpayForTests(fake)`.
+  - `export function verifyWebhookSignature(rawBody: string, signature: string): boolean` and `export function verifyCheckoutSignature(i: { paymentId: string; subscriptionId: string; signature: string }): boolean`. HMAC-SHA256, compared in constant time; false (never a throw) for a malformed signature or missing secret. Checkout signs `paymentId|subscriptionId` with the key secret.
+- `src/lib/billing.ts`
+  - `export async function applySubscription(tx: Prisma.TransactionClient, entity: RazorpaySubscription, reportedAt: Date): Promise<{ applied: boolean; subscriptionId: string | null }>` is the only writer of subscription state. It is used by the webhook, verify and cancel.
+    - Ignores other plans (`plan_id` is not ours). An unknown subscription is created from `notes.recruiterId`; without that note it is ignored.
+    - Ignores state older than `lastEventAt`. On a tie, the status further along (CREATED < AUTHENTICATED < ACTIVE < PENDING < HALTED < PAUSED < terminal) wins. A terminal status never changes.
+    - Razorpay timestamps are Unix seconds. A null `current_start` / `current_end` never erases a stored one.
+  - `export async function recordPayment(tx, subscriptionId: string, payment): Promise<void>` upserts by `razorpayPaymentId`, whatever the event order.
+  - `export async function getBilling(recruiterId: string): Promise<BillingDTO>`
+- Routes: `GET /api/billing` → `BillingDTO`; `POST /api/billing/checkout` → `CheckoutDTO`; `POST /api/billing/verify` takes Checkout's `{ razorpay_payment_id, razorpay_subscription_id, razorpay_signature }` → `BillingDTO`; `POST /api/billing/cancel` → `BillingDTO`.
+- `POST /api/webhooks/razorpay` (public). Order: 503 when not configured, 401 on a bad signature, then one transaction that inserts `WebhookEvent` (id from `x-razorpay-event-id`) and applies the change. A duplicate id returns 200 without changes. Any failure rolls back and returns 500, so Razorpay retries. Events we do not handle return 200.
+
+### F3. Tests against a real database
+`npm run db:test:up` starts a local pgvector container on port 5544 and migrates it. `npm run test:db` runs `tests/integration/**` against it. Those tests only ever use `TEST_DATABASE_URL`, which must be a local host.
