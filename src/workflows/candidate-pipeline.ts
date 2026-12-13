@@ -20,7 +20,7 @@ import { composeFollowupEmail, composeInviteHtml, composeReminderEmail, draftOut
 import { createParseTrace } from "@/lib/parse-trace";
 import { prisma } from "@/lib/prisma";
 import { computeScore } from "@/lib/scoring";
-import { sendOutreachEmail } from "@/lib/sendgrid";
+import { sendOutreachEmail } from "@/lib/email";
 import {
   BOOKING_WAIT_MS,
   getSleepOverrideMs,

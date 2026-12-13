@@ -39,7 +39,7 @@ enum EmailStatus {
   DRAFT
   QUEUED
   SENT
-  LOGGED // SendGrid not configured: stored + logged only
+  LOGGED // fixture mode: stored + logged only
   DELIVERED
   OPENED
   FAILED
@@ -126,14 +126,15 @@ model OutreachEmail {
   bodyHtml          String
   draftedBy         String      @default("claude") // "claude" | "template" | "recruiter-edited" | "system"
   status            EmailStatus @default(DRAFT)
-  sendgridMessageId String?
+  // Column keeps its old name: workflow runs sleep for days on older deployments that still read it.
+  providerMessageId String?     @map("sendgridMessageId")
   sentAt            DateTime?
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
   application       Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
 
   @@unique([applicationId, kind])
-  @@index([sendgridMessageId])
+  @@index([providerMessageId])
 }
 
 model Interview {

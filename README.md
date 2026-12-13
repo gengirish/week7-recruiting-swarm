@@ -20,7 +20,7 @@ flowchart LR
     E --> S[3 score<br/>pgvector cosine + skills]
     S --> D[4 draft<br/>Claude outreach]
     D --> H{{5 approval hook}}
-    H -- approve --> O[6 propose slots<br/>Google freebusy + SendGrid]
+    H -- approve --> O[6 propose slots<br/>Google freebusy + AgentMail]
     O --> K{{7 booking hook<br/>vs sleep 5d → follow-up → expire}}
     K -- slot picked --> I[8 book<br/>Calendar event + Meet]
     I --> M[9 reminders<br/>T-24h, T-1h]
@@ -39,7 +39,7 @@ Every step re-reads its row and short-circuits when the application is already p
 | Embeddings | Voyage AI `voyage-3.5`, 1024 dims, stored in pgvector with HNSW cosine indexes |
 | Fit score | `0.7 × semantic (cosine rescaled 0.2–0.9 → 0–100) + 0.3 × required-skill coverage` |
 | Orchestration | Vercel Workflow: durable steps, hooks for approval and booking, durable sleeps for reminders |
-| Email | SendGrid, with a signed event webhook for delivered / open tracking |
+| Email | AgentMail, with a signed webhook for delivered / bounced tracking. Only `src/lib/agentmail.ts` knows the provider |
 | Calendar | Google Calendar through the recruiter's Clerk Google OAuth token |
 
 ## Local setup
@@ -53,7 +53,7 @@ npm run dev
 ```
 
 Useful flags in `.env.local`:
-- `FIXTURE_MODE=1`: Anthropic, Voyage, SendGrid and Google return canned data.
+- `FIXTURE_MODE=1`: Anthropic, Voyage, AgentMail and Google return canned data.
 - `E2E_BYPASS_CLERK=1` and `NEXT_PUBLIC_E2E_BYPASS=1`: skip sign-in and use a fixed recruiter id.
 - `WORKFLOW_SLEEP_OVERRIDE=1m`: shorten every durable sleep to test follow-ups and reminders.
 
@@ -76,7 +76,8 @@ The project is linked as `recruiting-swarm`. The `vercel-build` script runs `pri
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | yes | Clerk app "Recruiting Swarm" |
 | `BLOB_STORE_ID` (or `BLOB_READ_WRITE_TOKEN`) | yes | Set when the Blob store `recruiting-swarm-resumes` is connected; auth is OIDC on Vercel. Locally, without either, resumes go to `.uploads/` |
 | `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY` | for real parsing/scoring | fixture behaviour without them |
-| `SENDGRID_API_KEY`, `SENDGRID_FROM`, `SENDGRID_WEBHOOK_PUBLIC_KEY` | key and sender for real email; webhook key for delivery tracking | without the key and a verified sender, approved applications fail with "Email is not set up". `FIXTURE_MODE=1` logs emails instead |
+| `AGENTMAIL_API_KEY`, `AGENTMAIL_INBOX` | for real email | the inbox is the sender address. Without them, approved applications fail with "Email is not set up". `FIXTURE_MODE=1` logs emails instead |
+| `AGENTMAIL_WEBHOOK_SECRET` | for delivery tracking | signing secret of an AgentMail webhook pointing at `/api/email/events`, with the events `message.delivered`, `message.bounced`, `message.rejected` and `message.opened` |
 | `APP_URL` | no | defaults to the Vercel production / preview URL |
 
-Google Calendar needs custom Google OAuth credentials on the Clerk Google connection, with the `calendar.events` and `calendar.freebusy` scopes. Clerk's shared development credentials cannot return Google tokens, so without custom credentials an approved application fails before the invite is sent. Recruiters who linked Google before the switch must connect it again. Set `FIXTURE_MODE=1` to demo scheduling without Google (this also turns Anthropic, Voyage and SendGrid into fixtures).
+Google Calendar needs custom Google OAuth credentials on the Clerk Google connection, with the `calendar.events` and `calendar.freebusy` scopes. Clerk's shared development credentials cannot return Google tokens, so without custom credentials an approved application fails before the invite is sent. Recruiters who linked Google before the switch must connect it again. Set `FIXTURE_MODE=1` to demo scheduling without Google (this also turns Anthropic, Voyage and AgentMail into fixtures).
