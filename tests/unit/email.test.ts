@@ -1,18 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { send, setApiKey, findUnique, update } = vi.hoisted(() => ({
+const { send, client, findUnique, update } = vi.hoisted(() => ({
   send: vi.fn(),
-  setApiKey: vi.fn(),
+  client: vi.fn(),
   findUnique: vi.fn(),
   update: vi.fn(),
 }));
-vi.mock("@sendgrid/mail", () => ({ default: { send, setApiKey } }));
+vi.mock("agentmail", () => ({
+  AgentMailClient: class {
+    inboxes = { messages: { send } };
+    constructor(options: unknown) {
+      client(options);
+    }
+  },
+}));
 
 vi.mock("@/lib/prisma", () => ({ prisma: { outreachEmail: { findUnique, update } } }));
 
-import { sendEmail, sendOutreachEmail } from "@/lib/sendgrid";
+import { sendEmail, sendOutreachEmail } from "@/lib/email";
 
-const ENV_KEYS = ["FIXTURE_MODE", "SENDGRID_API_KEY", "SENDGRID_FROM"];
+const ENV_KEYS = ["FIXTURE_MODE", "AGENTMAIL_API_KEY", "AGENTMAIL_INBOX"];
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -31,19 +38,19 @@ afterEach(() => {
 
 function live() {
   delete process.env.FIXTURE_MODE;
-  process.env.SENDGRID_API_KEY = "SG.test";
-  process.env.SENDGRID_FROM = "recruiting@example.com";
+  process.env.AGENTMAIL_API_KEY = "am_test";
+  process.env.AGENTMAIL_INBOX = "hr@example.com";
 }
 
 describe("sendEmail", () => {
-  it.each(["SENDGRID_API_KEY", "SENDGRID_FROM"])("returns FAILED with the reason when %s is missing", async (key) => {
+  it.each(["AGENTMAIL_API_KEY", "AGENTMAIL_INBOX"])("returns FAILED with the reason when %s is missing", async (key) => {
     live();
     delete process.env[key];
     const r = await sendEmail({ to: "a@b.c", subject: "Hi", html: "<p>x</p>" });
     expect(r.status).toBe("FAILED");
     expect(r.error).toMatch(/Email is not set up/);
     expect(send).not.toHaveBeenCalled();
-    expect(setApiKey).not.toHaveBeenCalled();
+    expect(client).not.toHaveBeenCalled();
   });
 
   it("returns LOGGED in fixture mode even with keys set", async () => {
@@ -53,19 +60,17 @@ describe("sendEmail", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("sends via SendGrid and extracts the message id", async () => {
+  it("sends from the configured inbox and returns the message id", async () => {
     live();
-    send.mockResolvedValue([{ headers: { "x-message-id": "msg123" } }, {}]);
-    const r = await sendEmail({ to: "a@b.c", subject: "Hi", html: "<p>x</p>", customArgs: { emailId: "e1" } });
+    send.mockResolvedValue({ messageId: "msg123", threadId: "t1" });
+    const r = await sendEmail({ to: "a@b.c", subject: "Hi", html: "<p>x</p>", idempotencyKey: "k1" });
     expect(r).toEqual({ status: "SENT", messageId: "msg123" });
-    expect(setApiKey).toHaveBeenCalledWith("SG.test");
-    expect(send).toHaveBeenCalledWith({
-      to: "a@b.c",
-      from: "recruiting@example.com",
-      subject: "Hi",
-      html: "<p>x</p>",
-      customArgs: { emailId: "e1" },
-    });
+    expect(client).toHaveBeenCalledWith({ apiKey: "am_test" });
+    expect(send).toHaveBeenCalledWith(
+      "hr@example.com",
+      { to: ["a@b.c"], subject: "Hi", html: "<p>x</p>" },
+      expect.objectContaining({ headers: { "Idempotency-Key": "k1" } }),
+    );
   });
 
   it("never throws: returns FAILED with the error", async () => {
@@ -77,12 +82,12 @@ describe("sendEmail", () => {
     expect(r.error).toContain("403");
   });
 
-  it("includes SendGrid's own explanation in the error", async () => {
+  it("includes the provider's own explanation in the error", async () => {
     live();
-    const body = { errors: [{ message: "The from address does not match a verified Sender Identity" }] };
-    send.mockRejectedValue(Object.assign(new Error("Forbidden"), { response: { body } }));
+    const body = { name: "MessageRejectedError", message: "Recipient is on the block list" };
+    send.mockRejectedValue(Object.assign(new Error("ForbiddenError\nStatus code: 403"), { statusCode: 403, body }));
     const r = await sendEmail({ to: "a@b.c", subject: "Hi", html: "x" });
-    expect(r.error).toBe("Forbidden: The from address does not match a verified Sender Identity");
+    expect(r.error).toBe("AgentMail 403: Recipient is on the block list");
   });
 });
 
@@ -111,22 +116,21 @@ describe("sendOutreachEmail", () => {
     expect(update).toHaveBeenCalledWith({ where: { id: "e1" }, data: { status: "FAILED" } });
   });
 
-  it("sends with emailId customArg and records SENT + message id + sentAt", async () => {
+  it("records SENT + message id + sentAt", async () => {
     live();
-    send.mockResolvedValue([{ headers: { "x-message-id": "m9" } }, {}]);
+    send.mockResolvedValue({ messageId: "m9", threadId: "t1" });
     findUnique.mockResolvedValue(row());
     const r = await sendOutreachEmail("e1");
     expect(r).toEqual({ status: "SENT", skipped: false });
-    expect(send.mock.calls[0][0].customArgs).toEqual({ emailId: "e1" });
     const data = update.mock.calls[0][0].data;
     expect(data.status).toBe("SENT");
-    expect(data.sendgridMessageId).toBe("m9");
+    expect(data.providerMessageId).toBe("m9");
     expect(data.sentAt).toBeInstanceOf(Date);
   });
 
-  it("records FAILED, not sent, when SendGrid is not set up", async () => {
+  it("records FAILED, not sent, when the provider is not set up", async () => {
     live();
-    delete process.env.SENDGRID_API_KEY;
+    delete process.env.AGENTMAIL_API_KEY;
     findUnique.mockResolvedValue(row());
     const r = await sendOutreachEmail("e1");
     expect(r.error).toMatch(/Email is not set up/);
@@ -138,7 +142,20 @@ describe("sendOutreachEmail", () => {
     send.mockRejectedValue(new Error("nope"));
     findUnique.mockResolvedValue(row());
     const r = await sendOutreachEmail("e1");
-    expect(r).toEqual({ status: "FAILED", skipped: false, error: "nope" });
+    expect(r).toEqual({ status: "FAILED", skipped: false, error: "AgentMail: nope" });
     expect(update.mock.calls[0][0].data.sentAt).toBeNull();
+  });
+
+  it("uses the same idempotency key for a retry, and a new one when the content changes", async () => {
+    live();
+    send.mockResolvedValue({ messageId: "m9", threadId: "t1" });
+    for (const bodyHtml of ["<p>b</p>", "<p>b</p>", "<p>edited</p>"]) {
+      findUnique.mockResolvedValue(row({ bodyHtml }));
+      await sendOutreachEmail("e1");
+    }
+    const [first, retry, edited] = send.mock.calls.map((c) => c[2].headers["Idempotency-Key"]);
+    expect(first).toMatch(/^[A-Za-z0-9\-._~]{1,256}$/);
+    expect(retry).toBe(first);
+    expect(edited).not.toBe(first);
   });
 });

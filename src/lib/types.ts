@@ -69,3 +69,6 @@ export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
 /** Payload the /book page sends to resume the booking hook. */
 export const BookingChoiceSchema = z.object({ slot: SlotSchema });
 export type BookingChoice = z.infer<typeof BookingChoiceSchema>;
+
+/** Delivery event from the email provider, already verified and translated (see agentmail.ts). */
+export type EmailEvent = { type: "delivered" | "opened" | "failed"; messageId: string };

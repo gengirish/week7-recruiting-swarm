@@ -12,10 +12,9 @@ export const isClerkConfigured = () =>
   process.env.E2E_BYPASS_CLERK !== "1" && has("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY");
 export const isAnthropicConfigured = () => !isFixtureMode() && has("ANTHROPIC_API_KEY");
 export const isVoyageConfigured = () => !isFixtureMode() && has("VOYAGE_API_KEY");
-export const isSendgridConfigured = () => !isFixtureMode() && has("SENDGRID_API_KEY", "SENDGRID_FROM");
-/** Live mode without SendGrid: nothing can reach a candidate, so sends must fail visibly. */
-export const isEmailSetupMissing = () => !isFixtureMode() && !isSendgridConfigured();
-export const isSendgridWebhookConfigured = () => has("SENDGRID_WEBHOOK_PUBLIC_KEY");
+/** Live mode without an email provider: nothing can reach a candidate, so sends must fail visibly. */
+export const isEmailSetupMissing = () => !isFixtureMode() && !has("AGENTMAIL_API_KEY", "AGENTMAIL_INBOX");
+export const isEmailWebhookConfigured = () => has("AGENTMAIL_WEBHOOK_SECRET");
 /**
  * Blob auth: a read-write token, or (stores connected to the project on Vercel) OIDC, where the SDK
  * pairs the function's OIDC token with BLOB_STORE_ID on its own.
