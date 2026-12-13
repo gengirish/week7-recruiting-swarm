@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import type { Stage } from "@prisma/client";
@@ -13,10 +13,17 @@ import { QuotaNotice } from "./QuotaNotice";
 import { Kanban } from "./Kanban";
 import { UploadDropzone } from "./UploadDropzone";
 
+/** The API answers before the workflow moves the card, so one refetch can still read the old stage. */
+const SETTLE_MS = 30_000;
+
 export function JobBoard({ jobId }: { jobId: string }) {
   const key = `/api/jobs/${jobId}`;
+  const settleUntil = useRef(0);
   const { data, error, isLoading, mutate } = useSWR<JobDetail>(key, fetcher, {
-    refreshInterval: (d) => (d?.applications.some((a) => ACTIVE_STAGES.includes(a.stage)) ? 5000 : 0),
+    refreshInterval: (d) => {
+      if (Date.now() < settleUntil.current) return 2000;
+      return d?.applications.some((a) => ACTIVE_STAGES.includes(a.stage)) ? 5000 : 0;
+    },
   });
   const [openId, setOpenId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -35,6 +42,7 @@ export function JobBoard({ jobId }: { jobId: string }) {
       await mutate(
         async (current) => {
           await send(`/api/applications/${appId}/${path}`, "POST", body);
+          settleUntil.current = Date.now() + SETTLE_MS;
           return current;
         },
         { optimisticData: (current) => (current ? patch(current) : (current as unknown as JobDetail)), rollbackOnError: true, revalidate: true },
