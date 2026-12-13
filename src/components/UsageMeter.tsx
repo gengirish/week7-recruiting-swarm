@@ -69,7 +69,7 @@ export function UsageMeter({ billing }: { billing: BillingDTO }) {
       <p className="mt-1 text-sm text-slate-600">{resumesLeftText(m.resumesLeft)}</p>
 
       {rows.length > 0 && (
-        <dl className="mt-4 grid grid-cols-1 gap-1 border-t border-slate-100 pt-3 text-sm sm:grid-cols-2">
+        <dl className="mt-4 grid grid-cols-1 gap-x-10 gap-y-1 border-t border-slate-100 pt-3 text-sm sm:grid-cols-2">
           {rows.map((r) => (
             <div key={r.op} className="flex justify-between gap-3">
               <dt className="text-slate-600">{r.label}</dt>

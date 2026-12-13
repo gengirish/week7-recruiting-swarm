@@ -23,3 +23,13 @@ export async function setBillingState(name: ScenarioName) {
     await applyBillingScenario(db, E2E_RECRUITER_ID, name);
   });
 }
+
+/**
+ * Removes the job's applications. Cards from earlier runs belong to workflows that died with their server,
+ * so a spec that picks one up tests nothing, and one already in the expected stage passes by itself.
+ */
+export async function clearApplications(jobId: string) {
+  if (!process.env.DATABASE_URL) return;
+  if (!billingSeedAllowed()) throw new Error("E2E deletes applications: set E2E_DATABASE_URL to a local database");
+  await withDb((db) => db.application.deleteMany({ where: { jobId } }));
+}

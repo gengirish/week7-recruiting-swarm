@@ -206,7 +206,7 @@ export async function recordFixtureUsage(ctx: UsageContext | undefined, operatio
 // 402 response
 // ---------------------------------------------------------------------------------------------
 
-const num = (n: number) => n.toLocaleString("en-US");
+const num = (n: number) => n.toLocaleString("en-IN"); // same grouping as the billing page
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** The shared QUOTA_EXCEEDED response. `needed` is the tokens the request would reserve. */

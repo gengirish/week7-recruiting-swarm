@@ -51,10 +51,14 @@ export default defineConfig({
   timeout: 240_000,
   expect: { timeout: 15_000 },
   webServer: {
-    command: `npx next dev --turbopack -p ${E2E_PORT}`,
+    // E2E_BUILD=1 tests a production build. Use it when compiling routes on demand is slower than the 5s sleeps below.
+    command:
+      process.env.E2E_BUILD === "1"
+        ? `npx next build && npx next start -p ${E2E_PORT}`
+        : `npx next dev --turbopack -p ${E2E_PORT}`,
     url: baseURL,
     reuseExistingServer: false,
-    timeout: 180_000,
+    timeout: process.env.E2E_BUILD === "1" ? 900_000 : 180_000,
     env: {
       ...(process.env as Record<string, string>),
       ...localEnv,
