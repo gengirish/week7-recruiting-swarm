@@ -15,6 +15,12 @@ export const isVoyageConfigured = () => !isFixtureMode() && has("VOYAGE_API_KEY"
 /** Live mode without an email provider: nothing can reach a candidate, so sends must fail visibly. */
 export const isEmailSetupMissing = () => !isFixtureMode() && !has("AGENTMAIL_API_KEY", "AGENTMAIL_INBOX");
 export const isEmailWebhookConfigured = () => has("AGENTMAIL_WEBHOOK_SECRET");
+/** Razorpay API calls (checkout, cancel, sync). Never in fixture mode: there is no canned payment. */
+export const isRazorpayConfigured = () =>
+  !isFixtureMode() && has("RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_PLAN_ID_PRO");
+/** The webhook only checks a signature, so it works in fixture mode too. */
+export const isRazorpayWebhookConfigured = () => has("RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_PLAN_ID_PRO");
+export const razorpayProPlanId = () => (process.env.RAZORPAY_PLAN_ID_PRO ?? "").trim();
 /**
  * Blob auth: a read-write token, or (stores connected to the project on Vercel) OIDC, where the SDK
  * pairs the function's OIDC token with BLOB_STORE_ID on its own.

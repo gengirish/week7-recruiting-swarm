@@ -12,15 +12,17 @@ import { Prisma, type EmailKind } from "@prisma/client";
 import { loadResume } from "@/lib/blob";
 import { CalendarNotConnectedError, SlotTakenError, createInterviewEvent, findOpenSlots } from "@/lib/calendar";
 import { appUrl, isEmailSetupMissing } from "@/lib/env";
-import { embed } from "@/lib/voyage";
+import { currentEmbeddingModel, embed } from "@/lib/voyage";
 import { jobToEmbeddingText, profileToEmbeddingText } from "@/lib/embedding-text";
 import { extractProfile } from "@/lib/extract";
 import { logError, logEvent } from "@/lib/log";
 import { composeFollowupEmail, composeInviteHtml, composeReminderEmail, draftOutreach } from "@/lib/outreach";
 import { createParseTrace } from "@/lib/parse-trace";
 import { prisma } from "@/lib/prisma";
-import { computeScore } from "@/lib/scoring";
+import { computeScore, matchSkills } from "@/lib/scoring";
 import { sendOutreachEmail } from "@/lib/email";
+import { judgeSkills } from "@/lib/skill-judge";
+import { releaseApplicationReservation } from "@/lib/usage";
 import {
   BOOKING_WAIT_MS,
   getSleepOverrideMs,
@@ -37,7 +39,7 @@ import {
   type CandidateProfile,
   type Slot,
 } from "@/lib/types";
-import { cosineFit, hasEmbedding, setEmbedding } from "@/lib/vector";
+import { cosineFit, embeddingModelOf, setEmbedding } from "@/lib/vector";
 import { isDone, shouldRunStep, shouldSendFollowup, shouldSendReminder } from "@/workflows/guards";
 import { z } from "zod";
 
@@ -93,7 +95,11 @@ async function parseResume(applicationId: string): Promise<void> {
   try {
     const bytes = await loadResume(app.candidate.resumeBlobUrl);
     trace.add({ lane: "pipeline", title: "Loaded the PDF", summary: `${Math.max(1, Math.round(bytes.length / 1024))} KB` });
-    profile = await extractProfile(bytes, { filenameHint: app.candidate.name, trace });
+    profile = await extractProfile(bytes, {
+      filenameHint: app.candidate.name,
+      trace,
+      usage: { recruiterId: app.job.recruiterId, applicationId },
+    });
   } catch (err) {
     // Keep the trace of a failed parse: that is when the recruiter most needs to see what happened.
     trace.add({ lane: "pipeline", title: "Parsing stopped", summary: "No profile saved", status: "error", text: errMessage(err) });
@@ -127,15 +133,16 @@ async function parseResume(applicationId: string): Promise<void> {
   logEvent(SCOPE, "parsed", { applicationId });
 }
 
-/** Step 2. Embed the candidate (and the job if it has no embedding yet). */
+/** Step 2. Embed the candidate, and the job if it has no embedding from the current model. */
 async function embedCandidate(applicationId: string): Promise<void> {
   "use step";
   const app = await loadApp(applicationId);
   if (!shouldRunStep(app.stage, "SCORED")) return;
   const profile = profileFromRow(app.candidate);
   const texts = [profileToEmbeddingText(profile)];
-  const jobMissing = !(await hasEmbedding("Job", app.jobId));
-  if (jobMissing) {
+  const model = currentEmbeddingModel();
+  const jobStale = (await embeddingModelOf("Job", app.jobId)) !== model;
+  if (jobStale) {
     texts.push(
       jobToEmbeddingText({
         title: app.job.title,
@@ -145,10 +152,10 @@ async function embedCandidate(applicationId: string): Promise<void> {
       }),
     );
   }
-  const vecs = await embed(texts, "document");
-  await setEmbedding("Candidate", app.candidateId, vecs[0]);
-  if (jobMissing && vecs[1]) await setEmbedding("Job", app.jobId, vecs[1]);
-  logEvent(SCOPE, "embedded", { applicationId, jobEmbedded: jobMissing });
+  const vecs = await embed(texts, "document", { recruiterId: app.job.recruiterId, applicationId });
+  await setEmbedding("Candidate", app.candidateId, vecs[0], model);
+  if (jobStale && vecs[1]) await setEmbedding("Job", app.jobId, vecs[1], model);
+  logEvent(SCOPE, "embedded", { applicationId, model, jobEmbedded: jobStale });
 }
 
 /** Step 3. cosine + skill overlap -> fitScore. */
@@ -156,10 +163,18 @@ async function scoreFit(applicationId: string): Promise<void> {
   "use step";
   const app = await loadApp(applicationId);
   if (!shouldRunStep(app.stage, "SCORED")) return;
-  const cosine = await cosineFit(applicationId);
-  if (cosine == null) throw new Error("Missing candidate or job embedding; cannot score");
+  const fit = await cosineFit(applicationId);
+  if (!fit) throw new Error("Candidate and job have no embeddings from the same model; cannot score");
+  const { missing } = matchSkills(app.candidate.skills, app.job.requiredSkills);
+  const skillEvidence = await judgeSkills({
+    profile: profileFromRow(app.candidate),
+    missingSkills: missing,
+    usage: { recruiterId: app.job.recruiterId, applicationId },
+  });
   const breakdown = computeScore({
-    cosine,
+    cosine: fit.cosine,
+    embeddingModel: fit.model,
+    skillEvidence,
     candidateSkills: app.candidate.skills,
     requiredSkills: app.job.requiredSkills,
     yearsExperience: app.candidate.yearsExperience,
@@ -174,20 +189,24 @@ async function scoreFit(applicationId: string): Promise<void> {
       scoredAt: new Date(),
     },
   });
-  logEvent(SCOPE, "scored", { applicationId, fitScore: breakdown.fitScore });
+  logEvent(SCOPE, "scored", { applicationId, fitScore: breakdown.fitScore, skillsByEvidence: breakdown.skillEvidence.length });
 }
 
 /** Step 4. Claude drafts the invite email. */
 async function draftOutreachStep(applicationId: string): Promise<void> {
   "use step";
   const app = await loadApp(applicationId);
-  if (!shouldRunStep(app.stage, "DRAFTED")) return;
+  if (!shouldRunStep(app.stage, "DRAFTED")) {
+    await releaseApplicationReservation(applicationId); // a replayed run: give back anything still held
+    return;
+  }
   const profile = profileFromRow(app.candidate);
   const score = ScoreBreakdownSchema.parse(app.skillMatch);
   const draft = await draftOutreach({
     profile,
     job: { title: app.job.title, description: app.job.description },
     score,
+    usage: { recruiterId: app.job.recruiterId, applicationId },
   });
   await prisma.$transaction([
     prisma.outreachEmail.upsert({
@@ -197,6 +216,8 @@ async function draftOutreachStep(applicationId: string): Promise<void> {
     }),
     prisma.application.update({ where: { id: app.id }, data: { stage: "DRAFTED", draftedAt: new Date() } }),
   ]);
+  // The AI work is done: whatever is left of the admission reservation goes back to the quota.
+  await releaseApplicationReservation(applicationId);
   logEvent(SCOPE, "drafted", { applicationId, draftedBy: draft.source });
 }
 
@@ -383,7 +404,9 @@ async function sendReminder(applicationId: string, kind: "REMINDER_24H" | "REMIN
 async function markFailed(applicationId: string, reason: string): Promise<void> {
   "use step";
   const app = await prisma.application.findUnique({ where: { id: applicationId } });
-  if (!app || isDone(app.stage)) return;
+  if (!app) return;
+  await releaseApplicationReservation(applicationId); // also when already done: nothing will use it now
+  if (isDone(app.stage)) return;
   await prisma.application.update({ where: { id: applicationId }, data: { stage: "FAILED", failureReason: reason.slice(0, 500) } });
   logError(SCOPE, "failed", reason, { applicationId });
 }

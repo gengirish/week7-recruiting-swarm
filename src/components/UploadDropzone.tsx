@@ -1,7 +1,8 @@
 "use client";
 import { useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
-import { sendForm } from "./fetcher";
+import { ApiError, sendForm } from "./fetcher";
+import { QuotaNotice } from "./QuotaNotice";
 import { cn } from "@/lib/utils";
 
 export function UploadDropzone({ jobId, onUploaded }: { jobId: string; onUploaded: () => void }) {
@@ -9,6 +10,7 @@ export function UploadDropzone({ jobId, onUploaded }: { jobId: string; onUploade
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [quota, setQuota] = useState<{ message: string; details: unknown } | null>(null);
 
   async function upload(files: FileList | File[]) {
     const list = Array.from(files).filter((f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"));
@@ -18,12 +20,17 @@ export function UploadDropzone({ jobId, onUploaded }: { jobId: string; onUploade
     }
     setBusy(true);
     setError(null);
+    setQuota(null);
     try {
       const form = new FormData();
       for (const f of list) form.append("files", f);
       await sendForm(`/api/jobs/${jobId}/resumes`, form);
       onUploaded();
     } catch (e) {
+      if (e instanceof ApiError && e.code === "QUOTA_EXCEEDED") {
+        setQuota({ message: e.message, details: e.details });
+        return;
+      }
       setError(e instanceof Error ? e.message : "Upload failed");
     } finally {
       setBusy(false);
@@ -74,6 +81,7 @@ export function UploadDropzone({ jobId, onUploaded }: { jobId: string; onUploade
           onChange={(e) => e.target.files && void upload(e.target.files)}
         />
       </div>
+      {quota && <QuotaNotice message={quota.message} details={quota.details} />}
       {error && (
         <p role="alert" className="mt-1 text-sm text-red-700">
           {error}

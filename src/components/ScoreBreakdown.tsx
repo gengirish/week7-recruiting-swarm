@@ -1,4 +1,5 @@
 import type { ScoreBreakdown as SB } from "@/lib/types";
+import { OFFLINE_EMBEDDING_MODEL } from "@/lib/voyage";
 
 function Bar({ label, value }: { label: string; value: number }) {
   return (
@@ -33,6 +34,11 @@ function Chips({ title, items, tone }: { title: string; items: string[]; tone: s
 export function ScoreBreakdown({ breakdown }: { breakdown: SB }) {
   return (
     <div className="space-y-3">
+      {breakdown.embeddingModel === OFFLINE_EMBEDDING_MODEL && (
+        <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-900">
+          Offline score: it only counts shared words. Do not compare it with scores made with Voyage.
+        </p>
+      )}
       <Bar label="Semantic score" value={breakdown.semanticScore} />
       <Bar label="Skill coverage" value={breakdown.skillCoverage} />
       <p className="text-xs text-slate-600">
@@ -40,6 +46,18 @@ export function ScoreBreakdown({ breakdown }: { breakdown: SB }) {
         {breakdown.meetsMinYears ? "Meets" : "Does not meet"} the minimum years of experience.
       </p>
       <Chips title="Matched skills" items={breakdown.matchedSkills} tone="bg-emerald-100 text-emerald-800" />
+      {breakdown.skillEvidence.length > 0 && (
+        <div>
+          <p className="text-xs font-medium text-slate-700">Matched by Claude from the parsed profile</p>
+          <ul className="mt-1 space-y-1 text-xs text-slate-600">
+            {breakdown.skillEvidence.map((e) => (
+              <li key={e.skill}>
+                <span className="font-medium text-slate-800">{e.skill}:</span> “{e.evidence}”
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <Chips title="Missing skills" items={breakdown.missingSkills} tone="bg-red-100 text-red-800" />
     </div>
   );

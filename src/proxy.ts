@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
-const isProtected = createRouteMatcher(["/dashboard(.*)", "/api/jobs(.*)", "/api/applications(.*)"]);
+const isProtected = createRouteMatcher(["/dashboard(.*)", "/api/jobs(.*)", "/api/applications(.*)", "/api/billing(.*)"]);
 
 export default process.env.E2E_BYPASS_CLERK === "1"
   ? () => NextResponse.next()

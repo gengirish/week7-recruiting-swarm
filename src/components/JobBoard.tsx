@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import type { Stage } from "@prisma/client";
@@ -8,22 +8,32 @@ import type { ApplicationDTO, JobDetail } from "@/lib/dto";
 import type { ApprovalDecision } from "@/lib/types";
 import { ACTIVE_STAGES } from "@/lib/stages";
 import { CandidateDrawer } from "./CandidateDrawer";
-import { fetcher, send } from "./fetcher";
+import { ApiError, fetcher, send } from "./fetcher";
+import { QuotaNotice } from "./QuotaNotice";
 import { Kanban } from "./Kanban";
 import { UploadDropzone } from "./UploadDropzone";
 
+/** The API answers before the workflow moves the card, so one refetch can still read the old stage. */
+const SETTLE_MS = 30_000;
+
 export function JobBoard({ jobId }: { jobId: string }) {
   const key = `/api/jobs/${jobId}`;
+  const settleUntil = useRef(0);
   const { data, error, isLoading, mutate } = useSWR<JobDetail>(key, fetcher, {
-    refreshInterval: (d) => (d?.applications.some((a) => ACTIVE_STAGES.includes(a.stage)) ? 5000 : 0),
+    refreshInterval: (d) => {
+      if (Date.now() < settleUntil.current) return 2000;
+      return d?.applications.some((a) => ACTIVE_STAGES.includes(a.stage)) ? 5000 : 0;
+    },
   });
   const [openId, setOpenId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [quotaBlock, setQuotaBlock] = useState<{ message: string; details: unknown } | null>(null);
   const closeDrawer = useCallback(() => setOpenId(null), []);
 
   /** Run a POST, optimistically moving an application to `nextStage`; rolls back and rethrows on error. */
   async function act(appId: string, path: string, body: unknown, nextStage: Stage) {
     setActionError(null);
+    setQuotaBlock(null);
     const patch = (j: JobDetail): JobDetail => ({
       ...j,
       applications: j.applications.map((a) => (a.id === appId ? { ...a, stage: nextStage } : a)),
@@ -32,12 +42,17 @@ export function JobBoard({ jobId }: { jobId: string }) {
       await mutate(
         async (current) => {
           await send(`/api/applications/${appId}/${path}`, "POST", body);
+          settleUntil.current = Date.now() + SETTLE_MS;
           return current;
         },
         { optimisticData: (current) => (current ? patch(current) : (current as unknown as JobDetail)), rollbackOnError: true, revalidate: true },
       );
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Action failed");
+      if (e instanceof ApiError && e.code === "QUOTA_EXCEEDED") {
+        setQuotaBlock({ message: e.message, details: e.details });
+      } else {
+        setActionError(e instanceof Error ? e.message : "Action failed");
+      }
       throw e;
     }
   }
@@ -65,6 +80,7 @@ export function JobBoard({ jobId }: { jobId: string }) {
         <UploadDropzone jobId={jobId} onUploaded={() => void mutate()} />
       </div>
 
+      {quotaBlock && <QuotaNotice message={quotaBlock.message} details={quotaBlock.details} />}
       {(error || actionError) && (
         <p role="alert" className="mt-3 rounded-md bg-red-50 p-2 text-sm text-red-800">
           {actionError ?? (error instanceof Error ? error.message : "Failed to load job")}

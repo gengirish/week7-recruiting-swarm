@@ -1,11 +1,12 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { resolve } from "path";
+import { clearApplications, setBillingState, withDb } from "./billing-state";
 
 const JOB_ID = "seed_job_fullstack";
 const JOB_URL = `/dashboard/jobs/${JOB_ID}`;
 const resume = (stem: string) => resolve(process.cwd(), "fixtures", "resumes", `${stem}.pdf`);
 
-test.skip(!process.env.DATABASE_URL, "DATABASE_URL is not set (put a Neon URL in .env.local): E2E needs a real Postgres.");
+test.skip(!process.env.DATABASE_URL, "DATABASE_URL is not set (see tests/e2e/README.md): E2E needs a real Postgres.");
 
 /** Kanban card for a candidate name in a given stage. Earlier runs leave cards in other stages, so always filter by stage. */
 function card(page: Page, name: string, stage: string): Locator {
@@ -18,11 +19,26 @@ async function waitForCard(page: Page, name: string, stage: string, timeout = 90
     .toBeGreaterThan(0);
 }
 
+/** What the database says. The board moves cards before the server answers, so a card alone proves nothing. */
+const saved = (name: string) =>
+  withDb((db) =>
+    db.application.findFirst({
+      where: { jobId: JOB_ID, candidate: { name } },
+      select: { stage: true, rejectionReason: true, interview: { select: { status: true } } },
+    }),
+  );
+
 async function upload(page: Page, ...stems: string[]) {
   await page.getByTestId("upload-input").setInputFiles(stems.map(resume));
 }
 
 test.describe.serial("recruiting pipeline", () => {
+  // Earlier runs use up the Free quota and leave cards behind, so start from a fresh account and an empty board.
+  test.beforeAll(async () => {
+    await setBillingState("free-new");
+    await clearApplications(JOB_ID);
+  });
+
   test("upload, rank, approve, book", async ({ page, request }) => {
     await page.goto(JOB_URL);
     await expect(page.getByTestId("upload-input")).toBeAttached();
@@ -66,18 +82,16 @@ test.describe.serial("recruiting pipeline", () => {
 
     // Candidate books the first slot.
     await page.goto(bookingUrl);
-    const slotButtons = page.getByRole("button").filter({ hasText: /\d/ });
-    await expect(slotButtons.first()).toBeVisible();
-    await slotButtons.first().click();
-    const confirm = page.getByRole("button", { name: /confirm|book/i });
-    if (await confirm.first().isVisible().catch(() => false)) {
-      await confirm.first().click();
-    }
+    const slots = page.getByRole("radio");
+    await expect(slots.first()).toBeVisible();
+    await slots.first().click();
+    await page.getByRole("button", { name: /confirm/i }).click();
     await expect(page.getByText(/confirmed|booked|all set|see you/i).first()).toBeVisible({ timeout: 30_000 });
 
     // Back on the dashboard the workflow moves the card to SCHEDULED.
     await page.goto(JOB_URL);
     await waitForCard(page, "Ava Chen", "SCHEDULED", 60_000);
+    await expect.poll(() => saved("Ava Chen")).toMatchObject({ stage: "SCHEDULED", interview: { status: "BOOKED" } });
   });
 
   test("reject flow", async ({ page }) => {
@@ -88,9 +102,13 @@ test.describe.serial("recruiting pipeline", () => {
     await card(page, "Marcus Obi", "DRAFTED").first().click();
     const drawer = page.getByTestId("drawer");
     await expect(drawer).toBeVisible();
+    await drawer.getByTestId("reject-button").click(); // opens the reason box; the second click confirms
     await drawer.getByTestId("reject-reason").fill("Not a match for the current opening");
     await drawer.getByTestId("reject-button").click();
 
     await waitForCard(page, "Marcus Obi", "REJECTED", 60_000);
+    await expect
+      .poll(() => saved("Marcus Obi"), { timeout: 30_000 })
+      .toMatchObject({ stage: "REJECTED", rejectionReason: "Not a match for the current opening" });
   });
 });

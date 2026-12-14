@@ -3,7 +3,9 @@ import { fail, ok, withErrors } from "@/lib/api";
 import { getRecruiterId } from "@/lib/auth";
 import { storeResume } from "@/lib/blob";
 import { logError } from "@/lib/log";
+import { RESERVE_TOKENS_PER_RESUME } from "@/lib/plans";
 import { prisma } from "@/lib/prisma";
+import { quotaExceeded, releaseApplicationReservation, releasePeriodReservation, reserveTokens } from "@/lib/usage";
 import { candidatePipeline } from "@/workflows/candidate-pipeline";
 
 export const runtime = "nodejs";
@@ -44,30 +46,43 @@ export const POST = withErrors(async (req: Request, { params }: { params: Promis
     loaded.push({ name: f.name, bytes });
   }
 
+  // All or nothing: reserve the whole batch before storing a single file.
+  const needed = loaded.length * RESERVE_TOKENS_PER_RESUME;
+  const reservation = await reserveTokens(recruiterId, needed);
+  if (!reservation.ok) return quotaExceeded(reservation.quota, needed);
+
   const applications: { id: string; runId: string | null }[] = [];
-  for (const file of loaded) {
-    const { url } = await storeResume(file.name, file.bytes);
-    const candidate = await prisma.candidate.create({
-      data: { name: file.name.replace(/\.pdf$/i, ""), resumeBlobUrl: url },
-    });
-    const application = await prisma.application.upsert({
-      where: { jobId_candidateId: { jobId, candidateId: candidate.id } },
-      create: { jobId, candidateId: candidate.id },
-      update: {},
-    });
-    let runId: string | null = null;
-    try {
-      const run = await start(candidatePipeline, [application.id]);
-      runId = run.runId;
-      await prisma.application.update({ where: { id: application.id }, data: { workflowRunId: runId } });
-    } catch (err) {
-      logError("upload", "start_failed", err, { applicationId: application.id });
-      await prisma.application.update({
-        where: { id: application.id },
-        data: { stage: "FAILED", failureReason: "Could not start the workflow run" },
+  let unassigned = loaded.length; // resumes whose share of the reservation is not yet held by an application
+  try {
+    for (const file of loaded) {
+      const { url } = await storeResume(file.name, file.bytes);
+      const candidate = await prisma.candidate.create({
+        data: { name: file.name.replace(/\.pdf$/i, ""), resumeBlobUrl: url },
       });
+      const application = await prisma.application.upsert({
+        where: { jobId_candidateId: { jobId, candidateId: candidate.id } },
+        create: { jobId, candidateId: candidate.id, reservedTokens: RESERVE_TOKENS_PER_RESUME, usagePeriodId: reservation.periodId },
+        update: {},
+      });
+      unassigned--;
+      let runId: string | null = null;
+      try {
+        const run = await start(candidatePipeline, [application.id]);
+        runId = run.runId;
+        await prisma.application.update({ where: { id: application.id }, data: { workflowRunId: runId } });
+      } catch (err) {
+        logError("upload", "start_failed", err, { applicationId: application.id });
+        await releaseApplicationReservation(application.id);
+        await prisma.application.update({
+          where: { id: application.id },
+          data: { stage: "FAILED", failureReason: "Could not start the workflow run" },
+        });
+      }
+      applications.push({ id: application.id, runId });
     }
-    applications.push({ id: application.id, runId });
+  } catch (err) {
+    await releasePeriodReservation(reservation.periodId, unassigned * RESERVE_TOKENS_PER_RESUME);
+    throw err;
   }
   return ok({ applications }, 201);
 });

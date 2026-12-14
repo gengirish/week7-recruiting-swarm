@@ -26,6 +26,36 @@ describe("normalizeSkill", () => {
     expect(normalizeSkill("GCP")).toBe("Google Cloud");
     expect(normalizeSkill("data modeling")).toBe("Data Modeling");
   });
+
+  it("maps the new bare names and displays dbt in lower case", () => {
+    expect(normalizeSkill("spark")).toBe("Spark");
+    expect(normalizeSkill("AIRFLOW")).toBe("Airflow");
+    expect(normalizeSkill("DBT")).toBe("dbt");
+    expect(normalizeSkill("pyspark")).toBe("PySpark");
+    expect(normalizeSkill("spring boot")).toBe("Spring Boot");
+    expect(normalizeSkill("php")).toBe("PHP");
+  });
+
+  it("strips Apache and a trailing version when the rest is a known alias", () => {
+    expect(normalizeSkill("Apache Spark")).toBe("Spark");
+    expect(normalizeSkill("Apache Airflow")).toBe("Airflow");
+    expect(normalizeSkill("React 18")).toBe("React");
+    expect(normalizeSkill("Python 3.11")).toBe("Python");
+    expect(normalizeSkill("Vue v3")).toBe("Vue.js");
+    expect(normalizeSkill("Angular 2+")).toBe("Angular");
+    expect(normalizeSkill("Java 8")).toBe("Java");
+    expect(normalizeSkill("Apache Spark 3.5")).toBe("Spark");
+  });
+
+  it("leaves text alone when the stripped base is not a known alias", () => {
+    expect(normalizeSkill("SOC 2")).toBe("Soc 2");
+    expect(normalizeSkill("ISO 27001")).toBe("Iso 27001");
+    expect(normalizeSkill("ISO 9001")).toBe("Iso 9001");
+    expect(normalizeSkill("Route 53")).toBe("Route 53");
+    expect(normalizeSkill("Office 365")).toBe("Office 365");
+    expect(normalizeSkill("Apache")).toBe("Apache");
+    expect(normalizeSkill("Apache Kafkaesque")).toBe("Apache Kafkaesque");
+  });
 });
 
 describe("extractProfile (real mode, mocked client)", () => {

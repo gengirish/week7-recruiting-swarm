@@ -6,6 +6,7 @@ import { CLAUDE_MODEL, getAnthropic } from "@/lib/anthropic";
 import { logEvent } from "@/lib/log";
 import type { ParseTraceRecorder } from "@/lib/parse-trace";
 import { CandidateProfileSchema, type CandidateProfile } from "@/lib/types";
+import { recordAnthropicUsage, recordFixtureUsage, type UsageContext } from "@/lib/usage";
 
 export class ExtractionError extends Error {
   constructor(
@@ -75,12 +76,40 @@ const ALIASES: Record<string, string> = {
   kafka: "Kafka",
   llm: "LLMs",
   llms: "LLMs",
+  spark: "Spark",
+  pyspark: "PySpark",
+  airflow: "Airflow",
+  flink: "Flink",
+  hadoop: "Hadoop",
+  hive: "Hive",
+  cassandra: "Cassandra",
+  beam: "Beam",
+  dbt: "dbt",
+  snowflake: "Snowflake",
+  java: "Java",
+  angular: "Angular",
+  django: "Django",
+  flask: "Flask",
+  "spring boot": "Spring Boot",
+  ruby: "Ruby",
+  php: "PHP",
 };
+
+/**
+ * "Apache Spark" -> "Spark", "React 18" -> "React", "Python 3.11" -> "Python". Only a leading "Apache " and a
+ * trailing whitespace-separated version are removed, and only when what is left is a known alias. Anything else
+ * ("SOC 2", "ISO 27001", "Route 53", "Apache") stays as written, because "ISO 27001" must never match "ISO 9001".
+ */
+function aliasWithoutNoise(t: string): string | undefined {
+  const lower = t.toLowerCase();
+  const base = lower.replace(/^apache\s+(?=\S)/, "").replace(/\s+v?\d+(\.\d+)*\+?$/, "");
+  return base === lower ? undefined : ALIASES[base];
+}
 
 export function normalizeSkill(s: string): string {
   const t = s.trim().replace(/\s+/g, " ");
   if (!t) return "";
-  const known = ALIASES[t.toLowerCase()];
+  const known = ALIASES[t.toLowerCase()] ?? aliasWithoutNoise(t);
   if (known) return known;
   return t
     .split(" ")
@@ -259,12 +288,15 @@ function recordResponse(
 
 export async function extractProfile(
   pdf: Uint8Array,
-  opts?: { filenameHint?: string; trace?: ParseTraceRecorder },
+  opts?: { filenameHint?: string; trace?: ParseTraceRecorder; usage?: UsageContext },
 ): Promise<CandidateProfile> {
   const trace = opts?.trace;
   const client = getAnthropic();
   trace?.setSource(client ? "claude" : "fixture", client ? CLAUDE_MODEL : null);
-  if (!client) return fixtureProfile(opts?.filenameHint, trace);
+  if (!client) {
+    await recordFixtureUsage(opts?.usage, "PARSE");
+    return fixtureProfile(opts?.filenameHint, trace);
+  }
 
   const data = Buffer.from(pdf).toString("base64");
   const messages: Anthropic.MessageParam[] = [
@@ -308,6 +340,8 @@ export async function extractProfile(
       });
       throw err;
     });
+    // Charged before validation: a response that fails the schema still cost tokens.
+    await recordAnthropicUsage(opts?.usage, "PARSE", res);
     const block = res.content.find(
       (b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === TOOL_NAME,
     );

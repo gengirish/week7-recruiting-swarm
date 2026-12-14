@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { CLAUDE_MODEL, getAnthropic } from "@/lib/anthropic";
 import { logError } from "@/lib/log";
 import type { CandidateProfile, DraftEmail, DraftSource, ScoreBreakdown, Slot } from "@/lib/types";
+import { recordAnthropicUsage, recordFixtureUsage, type UsageContext } from "@/lib/usage";
 
 const TOOL_NAME = "write_outreach";
 
@@ -71,6 +72,7 @@ export async function draftOutreach(i: {
   profile: CandidateProfile;
   job: { title: string; description: string };
   score: ScoreBreakdown;
+  usage?: UsageContext;
 }): Promise<DraftEmail & { source: DraftSource }> {
   const client = getAnthropic();
   if (client) {
@@ -106,6 +108,7 @@ export async function draftOutreach(i: {
           },
         ],
       });
+      await recordAnthropicUsage(i.usage, "DRAFT", res);
       const block = res.content.find(
         (b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === TOOL_NAME,
       );
@@ -118,6 +121,7 @@ export async function draftOutreach(i: {
       logError("outreach", "draft_failed", err);
     }
   }
+  if (!client) await recordFixtureUsage(i.usage, "DRAFT");
   const f = fixtureDraft(i.profile, i.job.title);
   return { subject: f.subject, bodyHtml: textToHtml(f.body), source: "template" };
 }

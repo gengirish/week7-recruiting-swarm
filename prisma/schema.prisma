@@ -60,6 +60,7 @@ model Job {
   requiredSkills String[]
   minYears       Int                          @default(0)
   embedding      Unsupported("vector(1024)")?
+  embeddingModel String? // what produced `embedding`; null = unknown, so it is re-embedded before scoring
   status         JobStatus                    @default(OPEN)
   createdAt      DateTime                     @default(now())
   updatedAt      DateTime                     @updatedAt
@@ -81,6 +82,7 @@ model Candidate {
   summary         String?
   resumeBlobUrl   String
   embedding       Unsupported("vector(1024)")?
+  embeddingModel  String? // what produced `embedding`; null = unknown, so it is re-embedded before scoring
   parseSource     String                       @default("claude")
   rawExtraction   Json?
   parseTrace      Json? // ParseTrace: what happened while parsing, incl. Claude's reasoning summary
@@ -109,6 +111,9 @@ model Application {
   approvedAt      DateTime?
   invitedAt       DateTime?
   scheduledAt     DateTime?
+  reservedTokens  Int             @default(0) // quota held for this run; drawn down by usage, remainder released after the draft
+  usagePeriodId   String? // period that admitted this run; all of its usage is charged there
+  usagePeriod     UsagePeriod?    @relation(fields: [usagePeriodId], references: [id], onDelete: SetNull)
   job             Job             @relation(fields: [jobId], references: [id], onDelete: Cascade)
   candidate       Candidate       @relation(fields: [candidateId], references: [id], onDelete: Cascade)
   emails          OutreachEmail[]
@@ -116,6 +121,7 @@ model Application {
 
   @@unique([jobId, candidateId])
   @@index([jobId, stage])
+  @@index([usagePeriodId])
 }
 
 model OutreachEmail {
@@ -159,4 +165,99 @@ model RecruiterSettings {
   workdayEndHour       Int      @default(18)
   interviewMinutes     Int      @default(30)
   updatedAt            DateTime @updatedAt
+}
+
+// ---- Billing (docs/CONTRACTS.md section F). All money is integer paise. ----
+
+/// Mirrors Razorpay's subscription states.
+enum SubscriptionStatus {
+  CREATED
+  AUTHENTICATED
+  ACTIVE
+  PENDING
+  HALTED
+  PAUSED
+  CANCELLED
+  COMPLETED
+  EXPIRED
+}
+
+enum UsageOperation {
+  PARSE
+  SKILL_JUDGE
+  DRAFT
+  EMBED
+}
+
+/// No row = Free tier. A recruiter can have several over time; plans.ts picks the one that counts.
+model Subscription {
+  id                     String             @id @default(cuid())
+  recruiterId            String // Clerk user id
+  razorpaySubscriptionId String             @unique
+  razorpayPlanId         String
+  status                 SubscriptionStatus @default(CREATED)
+  currentStart           DateTime?
+  currentEnd             DateTime?
+  cancelAtPeriodEnd      Boolean            @default(false)
+  lastEventAt            DateTime? // when Razorpay reported the state we hold; older events are ignored
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  payments               Payment[]
+
+  @@index([recruiterId])
+}
+
+model Payment {
+  id                String       @id @default(cuid())
+  subscriptionId    String
+  razorpayPaymentId String       @unique
+  amountPaise       Int
+  currency          String       @default("INR")
+  status            String // Razorpay payment status, e.g. "captured"
+  paidAt            DateTime
+  createdAt         DateTime     @default(now())
+  subscription      Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId])
+}
+
+/// Token counter for one recruiter and one quota period. The limit comes from plans.ts, not from here.
+model UsagePeriod {
+  id             String        @id @default(cuid())
+  recruiterId    String
+  periodStart    DateTime
+  periodEnd      DateTime
+  usedTokens     Int           @default(0)
+  reservedTokens Int           @default(0)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  events         UsageEvent[]
+  applications   Application[]
+
+  @@unique([recruiterId, periodStart])
+}
+
+/// One row per AI provider call. applicationId is not a foreign key: usage outlives the application.
+model UsageEvent {
+  id                String         @id @default(cuid())
+  usagePeriodId     String
+  recruiterId       String
+  applicationId     String?
+  operation         UsageOperation
+  model             String
+  inputTokens       Int
+  outputTokens      Int
+  providerRequestId String         @unique // makes recording idempotent
+  createdAt         DateTime       @default(now())
+  usagePeriod       UsagePeriod    @relation(fields: [usagePeriodId], references: [id], onDelete: Cascade)
+
+  @@index([usagePeriodId])
+  @@index([recruiterId, createdAt])
+}
+
+/// Razorpay webhook deliveries already applied. Inserted in the same transaction as the state change.
+model WebhookEvent {
+  id        String   @id // x-razorpay-event-id
+  type      String
+  createdAt DateTime @default(now())
 }

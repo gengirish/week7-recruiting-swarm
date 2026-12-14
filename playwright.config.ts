@@ -26,6 +26,14 @@ function loadEnvLocal(): Record<string, string> {
 }
 
 const localEnv = loadEnvLocal();
+// E2E writes to the database, so prefer a throwaway one over the .env.local URL.
+if (process.env.E2E_DATABASE_URL) {
+  localEnv.DATABASE_URL = localEnv.DIRECT_URL = process.env.E2E_DATABASE_URL;
+  process.env.DATABASE_URL = process.env.DIRECT_URL = process.env.E2E_DATABASE_URL;
+}
+// The webhook spec signs its own events; these are not real credentials.
+const E2E_RAZORPAY = { RAZORPAY_WEBHOOK_SECRET: "e2e_webhook_secret", RAZORPAY_PLAN_ID_PRO: "plan_e2e_pro" };
+Object.assign(process.env, E2E_RAZORPAY);
 // Let the spec files see DATABASE_URL (they skip when it is missing).
 if (!process.env.DATABASE_URL && localEnv.DATABASE_URL) process.env.DATABASE_URL = localEnv.DATABASE_URL;
 
@@ -43,13 +51,18 @@ export default defineConfig({
   timeout: 240_000,
   expect: { timeout: 15_000 },
   webServer: {
-    command: `npx next dev --turbopack -p ${E2E_PORT}`,
+    // E2E_BUILD=1 tests a production build. Use it when compiling routes on demand is slower than the 5s sleeps below.
+    command:
+      process.env.E2E_BUILD === "1"
+        ? `npx next build && npx next start -p ${E2E_PORT}`
+        : `npx next dev --turbopack -p ${E2E_PORT}`,
     url: baseURL,
     reuseExistingServer: false,
-    timeout: 180_000,
+    timeout: process.env.E2E_BUILD === "1" ? 900_000 : 180_000,
     env: {
       ...(process.env as Record<string, string>),
       ...localEnv,
+      ...E2E_RAZORPAY,
       E2E_BYPASS_CLERK: "1",
       NEXT_PUBLIC_E2E_BYPASS: "1",
       FIXTURE_MODE: "1",
