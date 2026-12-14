@@ -80,16 +80,20 @@ test.describe.serial("recruiting pipeline", () => {
     expect(apps.length).toBeGreaterThan(0);
     const bookingUrl = apps[0].interview!.bookingUrl;
 
-    // Candidate books the first slot.
-    await page.goto(bookingUrl);
-    const slots = page.getByRole("radio");
+    // Reload so the fast polling after Approve is over, and leave the board open while the candidate books.
+    await page.goto(JOB_URL);
+    await waitForCard(page, "Ava Chen", "INVITED");
+
+    // Candidate books the first slot in their own tab.
+    const candidate = await page.context().newPage();
+    await candidate.goto(bookingUrl);
+    const slots = candidate.getByRole("radio");
     await expect(slots.first()).toBeVisible();
     await slots.first().click();
-    await page.getByRole("button", { name: /confirm/i }).click();
-    await expect(page.getByText(/confirmed|booked|all set|see you/i).first()).toBeVisible({ timeout: 30_000 });
+    await candidate.getByRole("button", { name: /confirm/i }).click();
+    await expect(candidate.getByText(/confirmed|booked|all set|see you/i).first()).toBeVisible({ timeout: 30_000 });
 
-    // Back on the dashboard the workflow moves the card to SCHEDULED.
-    await page.goto(JOB_URL);
+    // The open board picks up the booking without a reload.
     await waitForCard(page, "Ava Chen", "SCHEDULED", 60_000);
     await expect.poll(() => saved("Ava Chen")).toMatchObject({ stage: "SCHEDULED", interview: { status: "BOOKED" } });
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Stage } from "@prisma/client";
-import { isAtOrPast, isTerminal } from "@/lib/stages";
+import { boardRefreshMs, isAtOrPast, isTerminal } from "@/lib/stages";
 import { isDone, shouldRunStep, shouldSendFollowup, shouldSendReminder } from "@/workflows/guards";
 
 describe("isAtOrPast", () => {
@@ -19,6 +19,21 @@ describe("isAtOrPast", () => {
   it("ranks NO_SHOW alongside ATTENDED", () => {
     expect(isAtOrPast("NO_SHOW", "SCHEDULED")).toBe(true);
     expect(isAtOrPast("NO_SHOW", "ATTENDED")).toBe(true);
+  });
+});
+
+describe("boardRefreshMs", () => {
+  it("polls fast while a workflow step is running", () => {
+    for (const s of ["UPLOADED", "PARSED", "SCORED", "APPROVED"] as Stage[]) {
+      expect(boardRefreshMs(["INVITED", s])).toBe(5_000);
+    }
+  });
+  it("polls slowly while a candidate may still book", () => {
+    expect(boardRefreshMs(["DRAFTED", "INVITED"])).toBe(15_000);
+  });
+  it("stops when nothing can move without the recruiter", () => {
+    expect(boardRefreshMs([])).toBe(0);
+    expect(boardRefreshMs(["DRAFTED", "SCHEDULED", "REJECTED", "FAILED"])).toBe(0);
   });
 });
 

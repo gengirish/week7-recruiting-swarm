@@ -6,7 +6,7 @@ import type { Stage } from "@prisma/client";
 import { ArrowLeft } from "lucide-react";
 import type { ApplicationDTO, JobDetail } from "@/lib/dto";
 import type { ApprovalDecision } from "@/lib/types";
-import { ACTIVE_STAGES } from "@/lib/stages";
+import { boardRefreshMs } from "@/lib/stages";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { ApiError, fetcher, send } from "./fetcher";
 import { QuotaNotice } from "./QuotaNotice";
@@ -22,7 +22,7 @@ export function JobBoard({ jobId }: { jobId: string }) {
   const { data, error, isLoading, mutate } = useSWR<JobDetail>(key, fetcher, {
     refreshInterval: (d) => {
       if (Date.now() < settleUntil.current) return 2000;
-      return d?.applications.some((a) => ACTIVE_STAGES.includes(a.stage)) ? 5000 : 0;
+      return boardRefreshMs(d?.applications.map((a) => a.stage) ?? []);
     },
   });
   const [openId, setOpenId] = useState<string | null>(null);
