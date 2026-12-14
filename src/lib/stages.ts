@@ -17,6 +17,15 @@ export const TERMINAL_STAGES: Stage[] = ["ATTENDED", "NO_SHOW", "REJECTED", "EXP
 /** Stages where a workflow run is still doing work (dashboard polls while any card is in one). */
 export const ACTIVE_STAGES: Stage[] = ["UPLOADED", "PARSED", "SCORED", "APPROVED"];
 
+/**
+ * How often the board refetches, in ms; 0 means never. An INVITED card moves when the candidate books or the
+ * offer expires, which can take days, so it polls slowly.
+ */
+export function boardRefreshMs(stages: Stage[]): number {
+  if (stages.some((s) => ACTIVE_STAGES.includes(s))) return 5_000;
+  return stages.includes("INVITED") ? 15_000 : 0;
+}
+
 const rank = (s: Stage) => {
   const i = STAGE_ORDER.indexOf(s);
   // NO_SHOW sits alongside ATTENDED; other side-states rank past everything so steps short-circuit.
