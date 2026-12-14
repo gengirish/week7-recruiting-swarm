@@ -100,14 +100,19 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 - `export function composeReminderEmail(i: { kind: "REMINDER_24H" | "REMINDER_1H"; candidateName: string; jobTitle: string; startsAt: string; timezone: string; meetUrl: string | null }): DraftEmail`
 
 ## B. Integrations (owner: builder-integrations)
-`src/lib/sendgrid.ts`
-- `export async function sendEmail(i: { to: string; subject: string; html: string; customArgs?: Record<string,string> }): Promise<{ status: "SENT" | "LOGGED" | "FAILED"; messageId: string | null; error?: string }>`. It never throws.
+`src/lib/agentmail.ts` (the only file that knows the email provider)
+- `export async function deliver(i: { to: string; subject: string; html: string; idempotencyKey?: string }): Promise<{ messageId: string }>` sends from `AGENTMAIL_INBOX`. It throws on failure.
+- `export async function parseEmailEvent(raw: string, headers: Headers): Promise<EmailEvent | null>` verifies the Svix signature (it throws when invalid) and translates the event. It returns null for events we do not track.
+
+`src/lib/email.ts`
+- `export async function sendEmail(i: { to: string; subject: string; html: string; idempotencyKey?: string }): Promise<{ status: "SENT" | "LOGGED" | "FAILED"; messageId: string | null; error?: string }>`. It never throws.
   - **Fixture:** it logs and returns `LOGGED`.
-  - **SendGrid not set up (live mode):** it returns `FAILED` with the reason. The invite step turns that into a `FatalError`, so the application lands in FAILED instead of INVITED.
+  - **Provider not set up (live mode):** it returns `FAILED` with the reason. The invite step turns that into a `FatalError`, so the application lands in FAILED instead of INVITED.
 - `export async function sendOutreachEmail(emailId: string): Promise<{ status: EmailStatus; skipped: boolean; error?: string }>`. It loads the OutreachEmail with application → candidate.
   - If the status is already SENT/LOGGED/DELIVERED/OPENED, it returns `skipped: true`.
   - If the candidate has no email, it marks the row FAILED.
-  - Otherwise it sends with `customArgs: { emailId }` and updates the status, `sendgridMessageId` and `sentAt`.
+  - Otherwise it sends and updates the status, `providerMessageId` (database column `sendgridMessageId`) and `sentAt`.
+  - The idempotency key comes from the email id and its content, so a retried step does not send twice.
 
 `src/lib/slots.ts` (pure, no I/O)
 - `export function findOpenSlotsFromBusy(i: { busy: BusyInterval[]; rangeStart: string; rangeEnd: string; durationMin: number; workingHours: WorkingHours; count?: number; now?: string; stepMin?: number }): Slot[]`
@@ -131,10 +136,9 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
   - It uses `conferenceData.createRequest` (hangoutsMeet, with `requestId` for idempotency), `conferenceDataVersion: 1` and `sendUpdates: "all"`.
   - **Fixture:** it returns `{ eventId: "fixture_evt_<requestId>", meetUrl: "https://meet.google.com/fix-ture-<n>" }`.
 
-`src/app/api/sendgrid/events/route.ts` (public POST)
-- It verifies the ECDSA signature with `@sendgrid/eventwebhook`, using headers `X-Twilio-Email-Event-Webhook-Signature` and `-Timestamp` and the raw body. It returns 401 on failure and rejects timestamps older than 10 min.
-- If `SENDGRID_WEBHOOK_PUBLIC_KEY` is unset, it returns 503.
-- It maps `delivered`→DELIVERED and `open`→OPENED (and bounce/dropped→FAILED) by `customArgs.emailId`, falling back to `sg_message_id` (the prefix before the first `.`).
+`src/app/api/email/events/route.ts` (public POST)
+- It verifies and translates the event with `parseEmailEvent`. It returns 401 on a bad or stale signature, and 503 if `AGENTMAIL_WEBHOOK_SECRET` is unset.
+- It maps delivered→DELIVERED, opened→OPENED and bounced/rejected→FAILED, matching on `providerMessageId`. Unknown messages are ignored, because the inbox may send other mail.
 - A status is never downgraded (OPENED > DELIVERED > SENT). Each event is processed idempotently.
 
 ## C. Workflow + API (owner: builder-pipeline)
@@ -153,7 +157,7 @@ Shared files are already written and read-only for builders: `src/lib/types.ts`,
 - `WORKFLOW_SLEEP_OVERRIDE` (e.g. `"1m"`), when set, replaces every durable sleep duration so reminders can be tested.
 - On an unrecoverable step error the stage is set to FAILED with `failureReason`.
 
-API routes. All except `/book` and `/api/book` and `/api/sendgrid` require `getRecruiterId()` and check that the recruiter owns the job.
+API routes. All except `/book` and `/api/book` and `/api/email` require `getRecruiterId()` and check that the recruiter owns the job.
 - `GET /api/jobs` returns `JobSummary[]`. `POST /api/jobs` takes `{title, description, requiredSkills[], minYears}`, creates the job, embeds the JD (best-effort) and returns `{ id }`.
 - `GET /api/jobs/[id]` returns `JobDetail`.
 - `GET /api/applications/[id]/trace` returns `ParseTraceDTO` (`{ trace: null }` when none was recorded). It is separate from `JobDetail` because the board polls that every 5 s.

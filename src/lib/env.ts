@@ -12,10 +12,9 @@ export const isClerkConfigured = () =>
   process.env.E2E_BYPASS_CLERK !== "1" && has("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY");
 export const isAnthropicConfigured = () => !isFixtureMode() && has("ANTHROPIC_API_KEY");
 export const isVoyageConfigured = () => !isFixtureMode() && has("VOYAGE_API_KEY");
-export const isSendgridConfigured = () => !isFixtureMode() && has("SENDGRID_API_KEY", "SENDGRID_FROM");
-/** Live mode without SendGrid: nothing can reach a candidate, so sends must fail visibly. */
-export const isEmailSetupMissing = () => !isFixtureMode() && !isSendgridConfigured();
-export const isSendgridWebhookConfigured = () => has("SENDGRID_WEBHOOK_PUBLIC_KEY");
+/** Live mode without an email provider: nothing can reach a candidate, so sends must fail visibly. */
+export const isEmailSetupMissing = () => !isFixtureMode() && !has("AGENTMAIL_API_KEY", "AGENTMAIL_INBOX");
+export const isEmailWebhookConfigured = () => has("AGENTMAIL_WEBHOOK_SECRET");
 /** Razorpay API calls (checkout, cancel, sync). Never in fixture mode: there is no canned payment. */
 export const isRazorpayConfigured = () =>
   !isFixtureMode() && has("RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_PLAN_ID_PRO");
