@@ -2,6 +2,7 @@
 import { useState } from "react";
 import useSWR from "swr";
 import type { SettingsDTO } from "@/lib/dto";
+import { ConnectGoogleCalendar } from "./ConnectGoogleCalendar";
 import { fetcher, send } from "./fetcher";
 import { cn } from "@/lib/utils";
 
@@ -80,9 +81,10 @@ function SettingsInner({ data, onSaved }: { data: SettingsDTO; onSaved: (s: Sett
         </div>
         <p className="mt-2 text-sm text-slate-700">
           {cal.connected ? "Connected" : "Not connected"}
-          {cal.connected && !cal.hasCalendarScope && " - calendar scope missing, reconnect Google with calendar access"}
+          {cal.connected && !cal.hasCalendarScope && " - calendar permissions missing, connect again and allow both"}
         </p>
         {cal.problem && <p className="mt-1 text-sm text-red-700">{cal.problem}</p>}
+        {cal.mode === "google" && !(cal.connected && cal.hasCalendarScope) && <ConnectGoogleCalendar />}
         {cal.scopes.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-1">
             {cal.scopes.map((s) => (
