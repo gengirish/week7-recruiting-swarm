@@ -2,6 +2,7 @@ import { clerkClient } from "@clerk/nextjs/server";
 import type { calendar_v3 } from "googleapis";
 import { isCalendarConfigured, isClerkConfigured, isFixtureMode } from "@/lib/env";
 import type { SettingsDTO } from "@/lib/dto";
+import { hasCalendarScopes } from "@/lib/google-connect";
 import { logError, logEvent } from "@/lib/log";
 import { findOpenSlotsFromBusy } from "@/lib/slots";
 import type { BusyInterval, Slot, WorkingHours } from "@/lib/types";
@@ -20,7 +21,7 @@ export class SlotTakenError extends Error {
   override name = "SlotTakenError";
 }
 
-const NO_TOKEN = "No Google account with a usable token; sign out and sign in with Google to connect it";
+const NO_TOKEN = "No Google account with a usable token; connect Google Calendar in Settings";
 
 /** Clerk error codes that need a setup change. Anything else (outage, rate limit) is worth retrying. */
 const CLERK_SETUP_ERRORS: Record<string, string> = {
@@ -72,7 +73,7 @@ export async function getCalendarStatus(recruiterId: string): Promise<SettingsDT
   }
   return {
     connected: true,
-    hasCalendarScope: t.scopes.some((s) => s.includes("calendar")),
+    hasCalendarScope: hasCalendarScopes(t.scopes),
     scopes: t.scopes,
     mode: "google",
   };

@@ -198,11 +198,26 @@ describe("google mode", () => {
 
   it("reports calendar scope status", async () => {
     getUserOauthAccessToken.mockResolvedValue({
-      data: [{ token: "t", scopes: ["email", "https://www.googleapis.com/auth/calendar.events"] }],
+      data: [
+        {
+          token: "t",
+          scopes: [
+            "email",
+            "https://www.googleapis.com/auth/calendar.events",
+            "https://www.googleapis.com/auth/calendar.freebusy",
+          ],
+        },
+      ],
     });
     const st = await getCalendarStatus("u1");
     expect(st).toMatchObject({ connected: true, hasCalendarScope: true, mode: "google" });
-    expect(st.scopes).toHaveLength(2);
+    expect(st.scopes).toHaveLength(3);
+
+    // Only one of the two permissions was ticked: open slots cannot be read.
+    getUserOauthAccessToken.mockResolvedValue({
+      data: [{ token: "t", scopes: ["https://www.googleapis.com/auth/calendar.events"] }],
+    });
+    expect((await getCalendarStatus("u1")).hasCalendarScope).toBe(false);
 
     getUserOauthAccessToken.mockResolvedValue({ data: [{ token: "t", scopes: ["email"] }] });
     expect((await getCalendarStatus("u1")).hasCalendarScope).toBe(false);
